@@ -2,6 +2,7 @@ __version__ = 3
 
 import time
 import struct
+import gc
 
 import framebuf
 
@@ -163,90 +164,89 @@ class BMFont:
     @timeit
     def text(self, display, string, x, y, color=1, *, font_size=None, reverse=False, clear=False, show=False,
              half_char=True, auto_wrap=False, **kwargs):
-        """通过显示屏显示文字
-
-        使用此函数显示文字，必须先确认显示对象是否继承与 framebuf.FrameBuffer。
-        如果显示对象没有 clear 方法，需要自行调用 fill 清屏
-
-        Args:
-            display: 显示实例
-            string: 字符串
-            x: 字体左上角 x 轴
-            y: 字体左上角 y 轴
-            color: 颜色
-            font_size: 字号
-            reverse: 是否反转背景
-            clear: 是否清除之前显示的内容
-            show: 是否立刻显示
-            half_char: 是否半字节显示 ASCII 字符
-            auto_wrap: 自动换行
-            **kwargs:
-
-        Returns:
-            None
-        """
+        """通过显示屏显示文字（低内存版本）"""
         font_size = font_size or self.font_size
         initial_x = x
+        rendered_count = 0
 
         # 清屏
         try:
-            display.clear() if clear else 0
+            if clear:
+                display.clear()
         except AttributeError:
             print("请自行调用 display.fill(*) 清屏")
 
-        for char in range(len(string)):
+        for char_index in range(len(string)):
+            ch = string[char_index]
+
             # 是否自动换行
             if auto_wrap:
-                if auto_wrap and ((x + font_size // 2 >= display.width and ord(string[char]) < 128 and half_char) or
-                                  (x + font_size >= display.width and (not half_char or ord(string[char]) > 128))):
+                if ((x + font_size // 2 >= display.width and ord(ch) < 128 and half_char) or
+                        (x + font_size >= display.width and (not half_char or ord(ch) > 128))):
                     y += font_size
                     x = initial_x
 
             # 回车
-            if string[char] == '\n':
+            if ch == '\\n':
                 y += font_size
                 x = initial_x
                 continue
             # Tab
-            elif string[char] == '\t':
+            elif ch == '\\t':
                 x = ((x // font_size) + 1) * font_size + initial_x % font_size
                 continue
-            # 其它的控制字符不显示
-            elif ord(string[char]) < 16:
+            # 其它控制字符不显示
+            elif ord(ch) < 16:
                 continue
 
-            # 超过范围的字符不会显示*
-            if x > display.width or y > display.height:
+            # 超出显示范围的字符不绘制
+            if x >= display.width or y >= display.height:
                 continue
 
-            byte_data = list(self.get_bitmap(string[char]))
+            # 直接使用 bytearray，避免先转 list 再转 bytearray 的双重内存分配
+            bitmap = bytearray(self.get_bitmap(ch))
 
-            # 反转
             if reverse:
-                for _pixel in range(len(byte_data)):
-                    byte_data[_pixel] = ~byte_data[_pixel] & 0xff
+                for i in range(len(bitmap)):
+                    bitmap[i] = (~bitmap[i]) & 0xff
 
-            # 缩放和色彩*
+            # 缩放或彩色显示时，沿用原来的转换逻辑
             if color > 1 or font_size != self.font_size:
-                bit_data = self._to_bit_list(byte_data, font_size)
+                bit_data = self._to_bit_list(bitmap, font_size)
                 if color > 1:
-                    display.blit(
-                        framebuf.FrameBuffer(bytearray(self._color_render(bit_data, color)), font_size, font_size,
-                                             framebuf.RGB565), x, y)
+                    render_data = bytearray(self._color_render(bit_data, color))
+                    fb = framebuf.FrameBuffer(
+                        render_data, font_size, font_size, framebuf.RGB565
+                    )
                 else:
-                    display.blit(
-                        framebuf.FrameBuffer(bytearray(self._bit_list_to_byte_data(bit_data)), font_size, font_size,
-                                             framebuf.MONO_HLSB), x, y)
+                    render_data = bytearray(self._bit_list_to_byte_data(bit_data))
+                    fb = framebuf.FrameBuffer(
+                        render_data, font_size, font_size, framebuf.MONO_HLSB
+                    )
             else:
-                display.blit(framebuf.FrameBuffer(bytearray(byte_data), font_size, font_size, framebuf.MONO_HLSB), x, y)
+                fb = framebuf.FrameBuffer(
+                    bitmap, font_size, font_size, framebuf.MONO_HLSB
+                )
+
+            display.blit(fb, x, y)
 
             # 英文字符半格显示
-            if ord(string[char]) < 128 and half_char:
+            if ord(ch) < 128 and half_char:
                 x += (font_size * 2) // 3
             else:
                 x += font_size
 
-        display.show() if show else 0
+            rendered_count += 1
+
+            # 定期回收临时字形对象，降低长时间连续显示时的内存压力
+            if rendered_count >= 8:
+                gc.collect()
+                rendered_count = 0
+
+        if show:
+            display.show()
+
+        gc.collect()
 
     def char(self, char, color=1, font_size=None, reverse=False):
         """ 获取字体字节数据
