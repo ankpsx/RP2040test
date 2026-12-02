@@ -282,8 +282,12 @@ def read_state_slot(name):
             return None
         seq = int(data.get("seq", -1))
         crc = data.get("crc", None)
-        if seq < 0 or crc is None:
+        if seq < 0:
             return None
+        # 兼容V3旧版无CRC状态：首次读取后会在下一次保存时迁移为CRC格式
+        if crc is None:
+            print("Legacy state (no CRC):", name)
+            return data
         check = dict(data)
         del check["crc"]
         if int(crc) != state_crc(check):
@@ -805,6 +809,7 @@ def open_book(name, offset=0, page=1):
     global page_number
     global page_history
     global page_cache
+    global chapters
     global history_index
     global has_more
     global screen_mode
