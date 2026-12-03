@@ -171,6 +171,7 @@ Save behavior:
 - Page cache limit: 8 pages.
 - Cache logic attempts to keep at least approximately 30 KB free RAM and shrinks the cache toward a minimum of 3 pages when memory is low.
 - Avoids running garbage collection after every page render; it performs a grouped collection once per 16 rendered pages, while retaining low-memory cache-reduction safeguards.
+- ufont.BMFont also reserves a reusable 128x12 monochrome line-staging buffer (192 bytes) for the SH1106 row-batched text path.
 - Builds a compact unsigned-integer offset index with one 32-bit file offset per page. This uses approximately 4 bytes per page, in addition to normal reader memory. If index growth raises `MemoryError`, the full index is discarded and the reader retains sparse 32-page checkpoints as a fallback.
 - Chapter list limit: 20; bookmarks limit: 3; history limit: 5.
 - These are best-effort low-memory safeguards, not a guarantee that every very large file will fit or run without memory pressure.
@@ -254,6 +255,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | Fast repeated forward/backward navigation and page-number consistency | PASS |
 | Go To Page hold-to-accelerate adjustment | PASS — user confirmed short-press and hold-to-accelerate behavior works on the physical Pico |
 | 64-entry glyph bitmap cache and forward/backward rendering regression | PASS — user confirmed 50 pages forward and 50 pages backward; measured average draw time improved from about 203.7ms to 165.9ms |
+| Reusable SH1106 line-batched glyph rendering | Code committed; physical verification pending — reduces display-framebuffer blits to one per rendered line/segment; 192-byte staging buffer |
 | Previous-page navigation with completed persistent index | PASS — GP14 previous-page and GP15 next-page both physically retested after restoring `find_page_index()`; user confirmed both directions work |
 | First-page boundary protection | PASS |
 | Reading-position restoration | PASS |
@@ -519,6 +521,18 @@ The latest ufont.py keeps the existing 64-entry FIFO bitmap cache and adds one r
 - No BMF data, glyph mapping, font size, spacing, wrapping, pagination, OLED transfer, SPI settings, page cache, button handling, or reader-state files are changed.
 
 **Hardware status: PASS for display and navigation regression.** The user confirmed Chinese, English, punctuation, and forward/backward navigation are normal after installing this build. The reported 14 draw samples averaged approximately 163.9ms (median 171.8ms; range 114.7–208.8ms), compared with the previous measured average of about 165.9ms. This is a small improvement and not yet a conclusive performance gain; long-session RAM behavior remains to be monitored.
+
+## 13.7. Phase 4.3 — batch glyphs into reusable SH1106 text rows (2026-12-04)
+
+The SH1106-specific 12px monochrome path now composes each continuous text row in a reusable 128x12 MONO_HLSB staging buffer, then transfers the clipped used width to the display framebuffer with one display-side blit.
+
+- The row staging buffer uses 192 bytes and is allocated once per BMFont instance.
+- Glyphs are still composed into the staging row with same-format MONO_HLSB blits. The optimization reduces conversions/blits directed at the SH1106 MONO_VLSB framebuffer from one per character to one per text row or continuous segment; it does not claim to eliminate all per-glyph composition operations.
+- The staging framebuffer view retains a 128-pixel backing stride while exposing only the used line width, avoiding a full-width transfer for short lines.
+- The optimized path is restricted to the current 128px SH1106, 12px/24-byte monochrome font, non-negative starting X, and non-reversed rendering. Other display types, reverse rendering, scaled fonts, and color rendering retain the compatibility path.
+- No BMF data, glyph mapping, character advance, wrapping rules, page parsing, pagination, OLED driver, SPI configuration, buttons, or reader-state files are changed.
+
+**Hardware status: code committed; physical verification pending.** On the Pico, verify Chinese/English/digits/punctuation, paragraph and line layout, all four body rows, page-label coexistence, night mode, and forward/backward navigation. Compare the draw timing against the previous 163.9ms average. Also monitor free RAM and confirm no stale pixels remain at line ends.
 
 ## 14. Relevant GitHub links
 
