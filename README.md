@@ -349,7 +349,29 @@ When the full background index completes, the serial console prints:
 
 All times are reported in milliseconds. The counters reset whenever a new book index scan starts. The diagnostics are observational only and must not be used to infer a performance improvement until measured on the Pico.
 
-**Hardware status:** code committed; awaiting physical Pico measurement. Compare the same 91,644-byte / 858-page TXT against the previous 116,684ms wall-clock baseline. Keep the raw Shell output for the next optimization decision.
+**Hardware status:** diagnostic instrumentation was measured on the Pico using the same 91,644-byte / 858-page TXT. The user operated the page buttons during this run, so wall-clock time is not a clean no-input comparison:
+
+| Diagnostic metric | Measured result |
+|---|---:|
+| Background indexing wall time | 39,200.9ms |
+| Parser cumulative time | 15,412.8ms |
+| Average / maximum page parse | 17.96ms / 33.88ms |
+| Index writes | 58.0ms |
+| Other active work | 56.3ms |
+| Active step time | 15,527.1ms |
+| Estimated wait time | 23,673.7ms |
+| Average / maximum step | 18.10ms / 35.10ms |
+| Pages / index entries | 858 / 858 |
+
+The parser accounts for nearly all measured active work. The wait estimate includes main-loop sleeps and user button activity; it is not pure scheduler overhead. The earlier 116,684ms result remains the no-interaction reference baseline, and the 39,200.9ms run must not be treated as a direct speedup comparison.
+
+## 13.1. Index-only page-boundary parser (2026-12-04)
+
+The background index now calls `_read_page_uncached(..., build_rows=False)`. This mode follows the same UTF-8 character reader, character-width calculation, paragraph/indent state, punctuation-wrap rollback, blank-line filtering, LF/CRLF/CR handling, and page-boundary decisions as normal reading, but does not concatenate display-line strings or create page-row list entries. Normal reading keeps the default `build_rows=True` behavior and still constructs the four display rows.
+
+This is a narrowly scoped allocation-reduction optimization. It does not batch multiple pages, change the main-loop delay, alter button priority, or change index data structures. It still decodes characters one at a time; buffered UTF-8 scanning is a possible later experiment only after this version is physically validated.
+
+**Hardware status:** committed; pending Pico physical acceptance. Verify the final page count and all 858 offsets against the normal reader, including Chinese punctuation, paragraph indentation, blank lines, and LF/CRLF/CR cases where available. Recheck forward/backward navigation both during and after indexing. Record new `parse`, `avg_parse`, `max_parse`, `max_step`, and wall-clock results. Do not mark PASS until the user confirms the physical test.
 
 ## 14. Relevant GitHub links
 
@@ -357,5 +379,5 @@ All times are reported in milliseconds. The counters reset whenever a new book i
 
 - Repository: https://github.com/ankpsx/RP2040test
 - Main program: https://github.com/ankpsx/RP2040test/blob/main/main.py
-- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main.py
+- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main/main.py
 - This README: https://github.com/ankpsx/RP2040test/blob/main/README.md
