@@ -1203,6 +1203,9 @@ MENU_ITEMS_ZH = [
     "保存并退出"
 ]
 
+# 保留菜单导航使用的项目总数
+MENU_ITEMS = MENU_ITEMS_EN
+
 
 def show_menu():
 
