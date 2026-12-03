@@ -2261,10 +2261,19 @@ except Exception as e:
 
 
 # ============================================================
-# 38. 自动深度休眠（RP2040 dormant）
+# 38. 自动休眠（保留 USB CDC 通信）
 # ============================================================
 
-def enter_deep_sleep():
+# Pin IRQ 回调只设置标志，不在中断上下文中执行显示或文件操作。
+sleep_wake_requested = False
+
+
+def _sleep_wake_irq(pin):
+    global sleep_wake_requested
+    sleep_wake_requested = True
+
+
+def enter_usb_compatible_sleep():
     global last_activity_time
     global last_auto_time
     global prev_raw, next_raw
@@ -2272,8 +2281,9 @@ def enter_deep_sleep():
     global prev_down_time, next_down_time
     global prev_long, next_long
     global combo_start, combo_long_done
+    global sleep_wake_requested
 
-    # 休眠前先保存阅读位置；若保存失败则暂不休眠
+    # 休眠前先保存阅读位置；若保存失败则暂不休眠。
     save_state()
     if dirty:
         last_activity_time = time.ticks_ms()
@@ -2283,66 +2293,48 @@ def enter_deep_sleep():
     while btn_prev.value() == 0 or btn_next.value() == 0:
         time.sleep_ms(20)
 
-    # RP2040 IO_BANK0：
-    # DORMANT_WAKE_INTE1 = 0x40014164
-    # DORMANT_WAKE_INTS1 = 0x40014184（只读唤醒状态）
-    # INTR1 = 0x400140F4（原始 GPIO 边沿事件，写 1 清除）
-    # GP14 EDGE_LOW = bit 26，GP15 EDGE_LOW = bit 30。
-    wake_reg = 0x40014164
-    wake_status_reg = 0x40014184
-    raw_intr_reg = 0x400140F4
-    wake_mask = (1 << 26) | (1 << 30)
-    old_wake = 0
-    wake_status = 0
-    sleep_entered = False
-
-    # 先关闭 OLED；如果后续休眠失败，下面仍会负责恢复显示。
+    # 先关闭 OLED。USB 兼容睡眠期间 MCU 定时醒来维持 USB CDC 时钟。
     try:
         oled.sleep(True)
     except Exception as e:
         print("OLED sleep error:", e)
 
+    sleep_wake_requested = False
+    sleep_entered = False
+
     try:
-        old_wake = machine.mem32[wake_reg]
+        # 用普通 GPIO 下降沿中断唤醒，不使用 RP2040 DORMANT_WAKE 寄存器。
+        btn_prev.irq(trigger=Pin.IRQ_FALLING, handler=_sleep_wake_irq)
+        btn_next.irq(trigger=Pin.IRQ_FALLING, handler=_sleep_wake_irq)
 
-        # 清除之前残留的 GP14/GP15 边沿事件（INTR1 为写 1 清除）。
-        machine.mem32[raw_intr_reg] = wake_mask
+        print("Entering USB-compatible sleep; press GP14 or GP15 to wake.")
 
-        # 只开启本阅读器使用的两个低电平边沿唤醒源。
-        machine.mem32[wake_reg] = old_wake | wake_mask
+        # RP2 MicroPython 在 lightsleep(timeout) 且 USB 已枚举时保留 USB 时钟。
+        # 1 秒定时唤醒一次；GP14/GP15 的下降沿中断可以提前结束休眠。
+        while not sleep_wake_requested:
+            if btn_prev.value() == 0 or btn_next.value() == 0:
+                sleep_wake_requested = True
+                break
+            machine.lightsleep(1000)
 
-        # 给 GPIO 输入和寄存器配置一点稳定时间，并再次确认按键已释放。
-        time.sleep_ms(20)
-        if btn_prev.value() == 0 or btn_next.value() == 0:
-            print("Sleep cancelled: button is still pressed.")
-        else:
-            # 再清一次配置期间可能产生的旧边沿，确保进入 dormant 前没有待处理事件。
-            machine.mem32[raw_intr_reg] = wake_mask
-            print("Entering dormant sleep; press GP14 or GP15 to wake.")
-            machine.lightsleep()
-            sleep_entered = True
-
-            # 在清除事件和关闭唤醒源之前读取实际唤醒原因。
-            wake_status = machine.mem32[wake_status_reg] & wake_mask
-            print("Dormant sleep returned; wake status:", hex(wake_status))
-            print("Button levels after wake:", btn_prev.value(), btn_next.value())
+        sleep_entered = True
 
     except Exception as e:
-        print("Deep sleep error:", e)
+        print("USB-compatible sleep error:", e)
 
     finally:
-        # 清除本次唤醒留下的 GPIO 边沿，再恢复进入休眠前的使能设置。
+        # 退出休眠后移除本函数安装的临时中断，恢复原有轮询按键逻辑。
         try:
-            machine.mem32[raw_intr_reg] = wake_mask
+            btn_prev.irq(handler=None)
         except Exception:
             pass
         try:
-            machine.mem32[wake_reg] = old_wake
+            btn_next.irq(handler=None)
         except Exception:
             pass
 
     if not sleep_entered:
-        print("Dormant sleep was not entered; display restored.")
+        print("Sleep was not entered; display restored.")
 
     # 唤醒键只负责唤醒，不把这次按下误当成翻页指令。
     while btn_prev.value() == 0 or btn_next.value() == 0:
@@ -2363,7 +2355,7 @@ def enter_deep_sleep():
     last_activity_time = now
     last_auto_time = now
 
-    # dormant 唤醒后恢复 OLED，并重新绘制当前阅读页
+    # 唤醒后恢复 OLED，并重新绘制当前阅读页或菜单。
     try:
         oled.sleep(False)
         if screen_mode == "reader" and current_file:
@@ -2423,7 +2415,7 @@ while True:
         and btn_next.value() == 1
         and time.ticks_diff(now, last_activity_time) >= sleep_minutes * 60000
     ):
-        enter_deep_sleep()
+        enter_usb_compatible_sleep()
 
     # 轻量垃圾回收
     time.sleep_ms(20)
