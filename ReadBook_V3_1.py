@@ -662,41 +662,7 @@ def read_page(offset):
 
 
 # ============================================================
-# 12. 阅读进度
-# ============================================================
-
-def draw_progress():
-
-    if file_size <= 0:
-        return
-
-    percent = page_offset * 100 // file_size
-
-    if percent < 0:
-        percent = 0
-
-    if percent > 100:
-        percent = 100
-
-    width = page_offset * 128 // file_size
-
-    if width < 0:
-        width = 0
-
-    if width > 128:
-        width = 128
-
-    # 已阅读进度：实线
-    if width > 0:
-        oled.hline(0, 62, width, fg_color())
-
-    # 未阅读部分：虚线
-    for x in range(width, 128, 4):
-        oled.pixel(x, 62, fg_color())
-
-
-# ============================================================
-# 13. 显示阅读页面
+# 12. 显示阅读页面
 # ============================================================
 
 def show_page():
@@ -714,14 +680,7 @@ def show_page():
 
     clear_screen()
 
-    # 顶部只显示当前页数 / 总页数，不显示书名
-    draw_text(
-        "P%d/%d" % (page_number, total_pages),
-        0,
-        0
-    )
-
-    # 正文
+    # 正文：为底部页码预留一行空间
     for i in range(PAGE_LINES):
 
         if rows[i]:
@@ -729,11 +688,15 @@ def show_page():
             draw_body(
                 rows[i],
                 0,
-                9 + i * 12
+                8 + i * 12
             )
 
-    # 底部仅显示进度条，不显示文字提示
-    draw_progress()
+    # 页码 / 总页数放在右下角，不再绘制底部进度条
+    page_label = "P%d/%d" % (page_number, total_pages)
+    page_x = SCREEN_WIDTH - len(page_label) * 8
+    if page_x < 0:
+        page_x = 0
+    draw_text(page_label, page_x, 56)
 
     oled.show()
 
