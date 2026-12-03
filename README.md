@@ -220,7 +220,7 @@ The main source is organized approximately as follows:
 
 ## 8. Known limitations
 
-- A first-time full-book index still takes time on large TXT files. A persistent page-offset cache is now implemented to avoid reparsing unchanged books on later opens; cache reuse and invalidation still require physical Pico verification.
+- A first-time full-book index still takes time on large TXT files. The persistent page-offset cache has passed physical verification for first-build save and second-open reuse; changed-book invalidation and interrupted-write recovery remain unverified.
 - The total page count is temporarily shown as unknown while background indexing is in progress.
 - LF, CRLF, and CR line-ending combinations have not all been independently verified.
 - The current payload-based CRC state format and A/B state-file recovery should continue to be monitored; do not delete `reader_a.json` or `reader_b.json`.
@@ -245,7 +245,8 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | OLED-off polling standby and GP14/GP15 wake behavior | PASS |
 | Thonny USB CDC/REPL recovery after Ctrl+C | PASS |
 | Background indexing: immediate display, navigation during indexing, final page count and full-index navigation | PASS |
-| Persistent page-offset cache (first build, reuse, invalidation, interrupted-write recovery) | Implementation added; hardware test pending |
+| Persistent page-offset cache (first build and second-open reuse) | PASS — first build saved 858 offsets; second open loaded cache without starting background scan |
+| Persistent cache invalidation (changed TXT / stale cache) and interrupted-write recovery | Not yet verified |
 | Different line-ending formats (LF/CRLF/CR) | Not fully tested |
 | Switching books while an earlier background index is still running | Not yet verified |
 | Full-index allocation failure / sparse-index fallback | Not yet verified |
@@ -316,9 +317,9 @@ Reduce background index completion time while preserving immediate page display,
    - Button scanning must retain priority. Do not process multiple whole pages in one blocking batch merely to make the index finish sooner.
    - Measure worst-case loop blocking and actual button responsiveness on the Pico.
 
-3. **Persistent page-offset index cache — implementation added; hardware verification pending.**
-   - Save a completed full index to a separate binary cache and reuse it on later opens when valid.
-   - Validate filename, file size, filesystem modification time where available, cache format version, offset ordering, and CRC32.
+3. **Persistent page-offset index cache — first-build save and second-open reuse PASS; edge-case verification pending.**
+   - Save a completed full index to a separate binary cache and reuse it on later opens when valid. First-build save and second-open reuse are physically verified.
+   - Validate filename, file size, filesystem modification time where available, cache format version, offset ordering, and CRC32. Changed-file invalidation and corrupted/interrupted cache recovery remain to be tested.
    - Invalid or missing caches fall back to the unchanged background parser; sparse-only fallback indexes are not saved.
    - Keep cache files separate from `reader_a.json` and `reader_b.json`; write through a temporary file and rename after completion.
 
@@ -446,7 +447,7 @@ The current `main.py` adds a disk cache without replacing or rewriting the accep
 - Cache files are independent of `reader_a.json`, `reader_b.json`, and `reader_tmp.json`. No reading progress, bookmarks, history, or settings are stored in the index cache.
 - Full indexes only are persisted. If RAM allocation falls back to sparse checkpoints, no incomplete cache is written.
 
-**Hardware status: implementation committed; first-run cache save failed on the initial build due to unsupported MicroPython array byte-conversion methods. A compatibility fix is now committed; re-test first-run save and second-open cache hit. Other cache behavior remains pending physical verification.** Static source checks confirm that cache lookup occurs before background parsing, completed indexes are saved, and the original resumable parser and standby guard remain present. The first physical test exposed an API incompatibility: MicroPython `array` lacks `tobytes()` (and the initial cache reader also relied on `frombytes()`). The follow-up fixes both directions by explicitly packing/unpacking little-endian 32-bit offsets, and treats a missing cache as a normal cache miss. The Pico must still be tested for first-build cache creation, fast cache-hit reopen, accurate total pages/navigation, invalid-cache rebuild, changed-book invalidation, and recovery after interrupted cache writing. Do not mark this phase PASS until the user reports these tests.
+**PASS — first-build cache save and second-open cache reuse confirmed on the physical Pico.** The initial build's unsupported MicroPython `array.tobytes()` / `frombytes()` methods were replaced with explicit little-endian 32-bit `struct.pack` / `struct.unpack_from` operations. The first corrected run reported a normal cache miss, completed the unchanged background index at 858 pages / 858 entries, and saved `pages=858 bytes=91644`. On the next soft reboot and open of the same TXT, the device reported `persistent cache hit: pages=858 bytes=91644`; no background-index-start message appeared. The cache-hit open reported `open_book` total 274.0ms and `restore_and_scan_start` 45.9ms. This verifies persistence across reboot and successful reuse without rescanning. **Still pending:** changed-book invalidation (including same-name/same-size content replacement), malformed/CRC-invalid cache rebuild, interrupted-write recovery, and physical navigation/page-content regression checks after a cache hit. Do not mark these edge cases PASS until tested.
 
 ## 14. Relevant GitHub links
 
