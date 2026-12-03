@@ -1005,21 +1005,65 @@ def next_page():
 # 17. 上一页
 # ============================================================
 
+def find_previous_page_offset(target_offset):
+    # 不建立整本书的页码索引；当短期历史用完时，
+    # 从文件开头按正式分页规则重新扫描，找出目标页的前一页。
+    if target_offset <= 0:
+        return None
+
+    pos = 0
+
+    while pos < target_offset:
+        rows, next_pos, more = _read_page_uncached(pos)
+
+        if next_pos <= pos:
+            return None
+
+        # 正常情况下 target_offset 正好是某一页的起点。
+        if next_pos >= target_offset:
+            return pos
+
+        pos = next_pos
+
+        if not more and pos < target_offset:
+            return None
+
+    return None
+
+
 def prev_page():
 
     global page_offset
     global page_number
+    global page_history
     global history_index
     global dirty
     global last_auto_time
     global pages_since_save
 
-    if history_index <= 0:
-        return
+    if history_index > 0:
 
-    history_index -= 1
+        history_index -= 1
 
-    page_offset = page_history[history_index]
+        page_offset = page_history[history_index]
+
+    else:
+
+        # 最近32页的历史用完后，继续从文件中定位更早一页。
+        previous_offset = find_previous_page_offset(page_offset)
+
+        if previous_offset is None or previous_offset >= page_offset:
+            return
+
+        page_offset = previous_offset
+
+        # 将新找到的上一页加入历史队首，保留最多32页的前进路径。
+        page_history.insert(0, page_offset)
+
+        if len(page_history) > 32:
+            page_history.pop()
+
+        history_index = 0
 
     if page_number > 1:
         page_number -= 1
