@@ -1244,6 +1244,7 @@ def step_page_index_scan():
     global index_scan_parse_max_us
     global index_scan_step_count
     global index_scan_page_parse_us
+    global last_activity_time
 
     if not index_scan_active or index_scan_handle is None:
         return
@@ -1355,6 +1356,9 @@ def step_page_index_scan():
             avg_step_us / 1000,
             index_scan_step_max_us / 1000
         ))
+
+        # 索引完成视为后台任务结束：重新开始自动待机计时，避免刚完成就立即进入待机。
+        last_activity_time = time.ticks_ms()
 
         # 阅读界面正在显示时，刷新右下角从未知总页数到准确总页数。
         if screen_mode == "reader" and current_file:
@@ -2893,6 +2897,7 @@ while True:
     sleep_minutes = SLEEP_OPTIONS[sleep_index]
     if (
         sleep_minutes > 0
+        and not index_scan_active
         and btn_prev.value() == 1
         and btn_next.value() == 1
         and time.ticks_diff(now, last_activity_time) >= sleep_minutes * 60000
