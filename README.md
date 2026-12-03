@@ -255,7 +255,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | Fast repeated forward/backward navigation and page-number consistency | PASS |
 | Go To Page hold-to-accelerate adjustment | PASS — user confirmed short-press and hold-to-accelerate behavior works on the physical Pico |
 | 64-entry glyph bitmap cache and forward/backward rendering regression | PASS — user confirmed 50 pages forward and 50 pages backward; measured average draw time improved from about 203.7ms to 165.9ms |
-| Reusable SH1106 line-batched glyph rendering | Code committed; physical verification pending — reduces display-framebuffer blits to one per rendered line/segment; 192-byte staging buffer |
+| Reusable SH1106 line-batched glyph rendering | PASS — user confirmed normal Chinese/English/punctuation rendering, layout, night mode, line ends, and forward/backward navigation; 12 draw samples averaged 146.4ms (median 152.2ms, range 101.6–181.1ms), about 10.7% below the Phase 4.2 average of 163.9ms |
 | Previous-page navigation with completed persistent index | PASS — GP14 previous-page and GP15 next-page both physically retested after restoring `find_page_index()`; user confirmed both directions work |
 | First-page boundary protection | PASS |
 | Reading-position restoration | PASS |
@@ -532,7 +532,7 @@ The SH1106-specific 12px monochrome path now composes each continuous text row i
 - The optimized path is restricted to the current 128px SH1106, 12px/24-byte monochrome font, non-negative starting X, and non-reversed rendering. Other display types, reverse rendering, scaled fonts, and color rendering retain the compatibility path.
 - No BMF data, glyph mapping, character advance, wrapping rules, page parsing, pagination, OLED driver, SPI configuration, buttons, or reader-state files are changed.
 
-**Hardware status: code committed; physical verification pending.** On the Pico, verify Chinese/English/digits/punctuation, paragraph and line layout, all four body rows, page-label coexistence, night mode, and forward/backward navigation. Compare the draw timing against the previous 163.9ms average. Also monitor free RAM and confirm no stale pixels remain at line ends.
+**Hardware status: PASS — physical display and navigation regression confirmed by the user.** Chinese/English/digits/punctuation, paragraph and line layout, all four body rows, page-label coexistence, night mode, line ends (no stale pixels), and forward/backward navigation were reported normal on the Pico. The 12 sampled draw times were 158.9, 150.9, 113.2, 159.0, 101.6, 153.4, 148.2, 181.1, 155.6, 121.9, 146.8, and 166.0ms: average 146.4ms, median 152.2ms, range 101.6–181.1ms. This is approximately 10.7% below the Phase 4.2 average of 163.9ms. Page reads were generally 26–33ms (one page-cache hit at 0.1ms), OLED transfer 6.3–6.9ms, and one grouped GC sample took 19.8ms. Long-session RAM behavior remains a separate monitoring item.
 
 ## 14. Relevant GitHub links
 
