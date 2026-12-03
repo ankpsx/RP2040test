@@ -31,6 +31,9 @@ import json
 import binascii
 from array import array
 
+# 启动性能诊断基准：只计时，不改变阅读流程。
+BOOT_START_US = time.ticks_us()
+
 
 # ============================================================
 # 1. 配置
@@ -883,9 +886,14 @@ def count_book_pages():
     index_available = True
 
     f = None
+    open_us = 0
+    scan_start_us = time.ticks_us()
 
     try:
+        open_start_us = time.ticks_us()
         f = open(current_file, "rb")
+        open_us = time.ticks_diff(time.ticks_us(), open_start_us)
+        scan_loop_start_us = time.ticks_us()
 
         while pos < file_size:
             rows, next_pos, more = _read_page_uncached(pos, f)
@@ -916,6 +924,18 @@ def count_book_pages():
     finally:
         if f:
             f.close()
+
+    scan_us = time.ticks_diff(time.ticks_us(), scan_loop_start_us) if 'scan_loop_start_us' in locals() else 0
+    total_us = time.ticks_diff(time.ticks_us(), scan_start_us)
+    index_entries = len(page_offsets) if page_offsets is not None else 0
+    print("[TIMING] page scan: open=%.1fms scan=%.1fms total=%.1fms pages=%d bytes=%d index=%d" % (
+        open_us / 1000,
+        scan_us / 1000,
+        total_us / 1000,
+        total,
+        file_size,
+        index_entries
+    ))
 
     return max(1, total)
 
@@ -964,7 +984,10 @@ def open_book(name, offset=0, page=1):
         clear_page_cache()
         chapters = []
 
+    open_book_start_us = time.ticks_us()
+    stat_start_us = time.ticks_us()
     size = file_size_of(name)
+    stat_us = time.ticks_diff(time.ticks_us(), stat_start_us)
 
     if size <= 0:
 
@@ -974,9 +997,12 @@ def open_book(name, offset=0, page=1):
     current_file = name
 
     file_size = size
+    count_start_us = time.ticks_us()
     total_pages = count_book_pages()
+    count_us = time.ticks_diff(time.ticks_us(), count_start_us)
     clear_page_cache()
 
+    restore_start_us = time.ticks_us()
     if offset < 0 or offset >= size:
         offset = 0
 
@@ -1002,9 +1028,19 @@ def open_book(name, offset=0, page=1):
 
     last_auto_time = time.ticks_ms()
 
+    render_start_us = time.ticks_us()
     show_page()
+    render_us = time.ticks_diff(time.ticks_us(), render_start_us)
 
     update_reading_history()
+
+    print("[TIMING] open_book: stat=%.1fms count=%.1fms restore=%.1fms first_page=%.1fms total=%.1fms" % (
+        stat_us / 1000,
+        count_us / 1000,
+        time.ticks_diff(render_start_us, restore_start_us) / 1000,
+        render_us / 1000,
+        time.ticks_diff(time.ticks_us(), open_book_start_us) / 1000
+    ))
 
     return True
 
@@ -2320,9 +2356,18 @@ def startup():
     global screen_mode
     global saved_page_number
 
+    startup_start_us = time.ticks_us()
+    load_start_us = time.ticks_us()
     load_state()
+    load_state_us = time.ticks_diff(time.ticks_us(), load_start_us)
 
+    list_start_us = time.ticks_us()
     files = scan_files()
+    list_files_us = time.ticks_diff(time.ticks_us(), list_start_us)
+    print("[TIMING] startup prep: load_state=%.1fms scan_files=%.1fms" % (
+        load_state_us / 1000,
+        list_files_us / 1000
+    ))
 
     if not files:
 
@@ -2373,6 +2418,9 @@ print("Initializing...")
 try:
 
     started = startup()
+    print("[TIMING] program_to_reader=%.1fms" % (
+        time.ticks_diff(time.ticks_us(), BOOT_START_US) / 1000
+    ))
 
 except Exception as e:
 
