@@ -78,6 +78,12 @@ class BMFont:
         self.font_size = self.bmf_info[7]  # 字体大小
         self.bitmap_size = self.bmf_info[8]  # 点阵所占字节
 
+        # Small FIFO glyph cache: avoids repeated binary-search seeks and
+        # bitmap reads for common characters while keeping RAM bounded.
+        self._glyph_cache = {}
+        self._glyph_cache_order = []
+        self._glyph_cache_limit = 64
+
     @timeit
     def _to_bit_list(self, byte_data, font_size, *, _height=None, _width=None):
         """将字节数据转换为点阵数据
@@ -153,13 +159,26 @@ class BMFont:
         Returns:
             bytes 字符点阵
         """
+        word_code = ord(word)
+        cached = self._glyph_cache.get(word_code)
+        if cached is not None:
+            return cached
+
         index = self._get_index(word)
         if index == -1:
-            return b'\xff\xff\xff\xff\xff\xff\xff\xff\xf0\x0f\xcf\xf3\xcf\xf3\xff\xf3\xff\xcf\xff?\xff?\xff\xff\xff' \
-                   b'?\xff?\xff\xff\xff\xff'
+            bitmap = b'\xff\xff\xff\xff\xff\xff\xff\xff\xf0\x0f\xcf\xf3\xcf\xf3\xff\xf3\xff\xcf\xff?\xff?\xff\xff\xff' \
+                     b'?\xff?\xff\xff\xff\xff'
+        else:
+            self.font.seek(self.start_bitmap + index * self.bitmap_size, 0)
+            bitmap = self.font.read(self.bitmap_size)
 
-        self.font.seek(self.start_bitmap + index * self.bitmap_size, 0)
-        return self.font.read(self.bitmap_size)
+        # FIFO eviction keeps memory bounded and avoids costly per-hit list updates.
+        if len(self._glyph_cache_order) >= self._glyph_cache_limit:
+            old_code = self._glyph_cache_order.pop(0)
+            self._glyph_cache.pop(old_code, None)
+        self._glyph_cache[word_code] = bitmap
+        self._glyph_cache_order.append(word_code)
+        return bitmap
 
     @timeit
     def text(self, display, string, x, y, color=1, *, font_size=None, reverse=False, clear=False, show=False,
