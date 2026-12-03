@@ -646,9 +646,10 @@ def char_width(ch):
 # 11. 读取一页
 # ============================================================
 
-def _read_page_uncached(offset, file_handle=None):
+def _read_page_uncached(offset, file_handle=None, build_rows=True):
 
     rows = []
+    row_count = 0
 
     f = file_handle
     owns_file = file_handle is None
@@ -670,9 +671,13 @@ def _read_page_uncached(offset, file_handle=None):
         f.seek(offset)
         read_pos = offset
 
-        while len(rows) < PAGE_LINES:
+        while row_count < PAGE_LINES:
 
-            line = ""
+            # Indexing only needs the page boundary. Avoid building row strings
+            # and row-list entries when build_rows is False.
+            line = "" if build_rows else None
+            line_nonblank = False
+            nonblank_before_last = False
             indent_width = 24 if indent_next else 0
             width = indent_width
             indent_next = False
@@ -680,7 +685,6 @@ def _read_page_uncached(offset, file_handle=None):
             got_char = False
 
             last_char_start = None
-            last_char = ""
             last_char_width = 0
 
             while True:
@@ -724,7 +728,12 @@ def _read_page_uncached(offset, file_handle=None):
                         f.seek(last_char_start)
                         read_pos = last_char_start
 
-                        line = line[:-1]
+                        if build_rows:
+                            line = line[:-1]
+                        else:
+                            # Restore blank-line state after moving the prior
+                            # character to the next wrapped line.
+                            line_nonblank = nonblank_before_last
 
                         width -= last_char_width
 
@@ -735,22 +744,30 @@ def _read_page_uncached(offset, file_handle=None):
 
                     break
 
-                line += ch
+                if build_rows:
+                    line += ch
+                else:
+                    nonblank_before_last = line_nonblank
+                    if not line_nonblank and ch.strip():
+                        line_nonblank = True
 
                 width += w
 
                 got_char = True
 
                 last_char_start = char_start
-                last_char = ch
                 last_char_width = w
 
             if eof and not got_char:
                 break
 
             # 跳过空行；段落首行缩进 24px（3 个半角空格），自动续行不缩进
-            if line.strip():
-                rows.append(("   " if indent_width else "") + line)
+            if build_rows:
+                if line.strip():
+                    rows.append(("   " if indent_width else "") + line)
+                    row_count += 1
+            elif line_nonblank:
+                row_count += 1
 
             if eof:
                 break
@@ -768,8 +785,9 @@ def _read_page_uncached(offset, file_handle=None):
         if owns_file and f:
             f.close()
 
-    while len(rows) < PAGE_LINES:
-        rows.append("")
+    if build_rows:
+        while len(rows) < PAGE_LINES:
+            rows.append("")
 
     more = next_pos < file_size
 
@@ -1059,7 +1077,10 @@ def step_page_index_scan():
 
     try:
         parse_start_us = time.ticks_us()
-        rows, next_pos, more = _read_page_uncached(pos, index_scan_handle)
+        # The index needs only the exact next-page byte offset, not display text.
+        rows, next_pos, more = _read_page_uncached(
+            pos, index_scan_handle, build_rows=False
+        )
         parse_us = time.ticks_diff(time.ticks_us(), parse_start_us)
         index_scan_parse_us += parse_us
         if parse_us > index_scan_parse_max_us:
