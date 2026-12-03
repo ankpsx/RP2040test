@@ -139,6 +139,7 @@ Persistent files in the Pico root directory:
 - `reader_a.json`: state backup slot A.
 - `reader_b.json`: state backup slot B.
 - `reader_tmp.json`: temporary file used during a save operation.
+- `idx_XXXXXXXX.pidx`: automatically generated persistent page-offset cache, stored separately from reader state. Do not rename or edit it manually; deleting it only causes that book's index to be rebuilt.
 
 Persisted values include:
 
@@ -219,7 +220,7 @@ The main source is organized approximately as follows:
 
 ## 8. Known limitations
 
-- Full-book page indexing still takes time on large TXT files. The latest index-only parser run on the 91,644-byte test book (858 pages) completed in 29.8 seconds while the user operated page buttons; the earlier 116.7-second result is the no-interaction reference from the previous parser.
+- A first-time full-book index still takes time on large TXT files. A persistent page-offset cache is now implemented to avoid reparsing unchanged books on later opens; cache reuse and invalidation still require physical Pico verification.
 - The total page count is temporarily shown as unknown while background indexing is in progress.
 - LF, CRLF, and CR line-ending combinations have not all been independently verified.
 - The current payload-based CRC state format and A/B state-file recovery should continue to be monitored; do not delete `reader_a.json` or `reader_b.json`.
@@ -244,6 +245,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | OLED-off polling standby and GP14/GP15 wake behavior | PASS |
 | Thonny USB CDC/REPL recovery after Ctrl+C | PASS |
 | Background indexing: immediate display, navigation during indexing, final page count and full-index navigation | PASS |
+| Persistent page-offset cache (first build, reuse, invalidation, interrupted-write recovery) | Implementation added; hardware test pending |
 | Different line-ending formats (LF/CRLF/CR) | Not fully tested |
 | Switching books while an earlier background index is still running | Not yet verified |
 | Full-index allocation failure / sparse-index fallback | Not yet verified |
@@ -314,11 +316,11 @@ Reduce background index completion time while preserving immediate page display,
    - Button scanning must retain priority. Do not process multiple whole pages in one blocking batch merely to make the index finish sooner.
    - Measure worst-case loop blocking and actual button responsiveness on the Pico.
 
-3. **Add a persistent page-offset index cache.**
-   - Save the completed index to a separate cache file and load it on later opens when valid.
-   - Validate the cache against the book identity (at least filename and file size, plus modification-time or content validation where available), cache format version, and data integrity.
-   - If the book changes or the cache is invalid, rebuild it safely.
-   - Keep index-cache writes separate from `reader_a.json` and `reader_b.json`; protect against partial writes and unexpected power loss.
+3. **Persistent page-offset index cache — implementation added; hardware verification pending.**
+   - Save a completed full index to a separate binary cache and reuse it on later opens when valid.
+   - Validate filename, file size, filesystem modification time where available, cache format version, offset ordering, and CRC32.
+   - Invalid or missing caches fall back to the unchanged background parser; sparse-only fallback indexes are not saved.
+   - Keep cache files separate from `reader_a.json` and `reader_b.json`; write through a temporary file and rename after completion.
 
 4. **Optimize first-page rendering last.**
    - Current first-page rendering is about 275.5ms and is lower priority than background indexing.
@@ -432,6 +434,19 @@ The current code now:
 **PASS — automatic standby is suppressed during background indexing.** The user confirmed that the automatic-standby timeout was set to 1 minute for this 112.8-second indexing run. The reader remained active and completed all 858 pages / 858 index entries without entering standby. This directly verifies that indexing continues even when its duration exceeds the configured inactivity timeout.
 
 **PASS — normal automatic standby resumes after indexing.** The user confirmed that, after the background index completed, the reader correctly entered standby after the configured 1-minute idle period. This completes the real-device verification of both sides of the standby fix: standby is suppressed while indexing is active, then restored normally after indexing finishes.
+
+## 13.3. Phase 3 — persistent page-offset index cache (2026-12-04)
+
+The current `main.py` adds a disk cache without replacing or rewriting the accepted page-boundary parser, resumable generator, 4ms scheduling budget, navigation logic, or automatic-standby handling.
+
+- First open of a book: the existing background parser builds the full in-RAM offset index. When complete, the reader writes `idx_XXXXXXXX.pidx` in the Pico root directory.
+- Later opens: the reader checks the cache before starting the background parser. A valid cache restores the complete page-offset array and sparse checkpoints directly, so the page parser is skipped.
+- Cache identity includes the exact filename, file size, and filesystem modification time when exposed by the MicroPython VFS. Cache format version, expected data length, strictly increasing offsets, first offset, and CRC32 are checked.
+- Cache writes use a separate temporary file and rename into place. A missing, stale, malformed, or CRC-invalid cache is ignored and rebuilt by the existing parser.
+- Cache files are independent of `reader_a.json`, `reader_b.json`, and `reader_tmp.json`. No reading progress, bookmarks, history, or settings are stored in the index cache.
+- Full indexes only are persisted. If RAM allocation falls back to sparse checkpoints, no incomplete cache is written.
+
+**Hardware status: implementation committed; not yet physically verified.** Static source checks confirm that cache lookup occurs before background parsing, completed indexes are saved, and the original resumable parser and standby guard remain present. The Pico must still be tested for first-build cache creation, fast cache-hit reopen, accurate total pages/navigation, invalid-cache rebuild, changed-book invalidation, and recovery after interrupted cache writing. Do not mark this phase PASS until the user reports these tests.
 
 ## 14. Relevant GitHub links
 
