@@ -1215,8 +1215,11 @@ def load_page_index_cache(name, size, target_offset):
             if actual_crc != expected_crc:
                 return False
 
+        # MicroPython array.array does not provide frombytes() on all builds.
+        # Decode the explicitly little-endian cache payload portably.
         offsets = array("I")
-        offsets.frombytes(payload)
+        for i in range(pages):
+            offsets.append(struct.unpack_from("<I", payload, i * 4)[0])
         if len(offsets) != pages or offsets[0] != 0:
             return False
 
@@ -1251,6 +1254,12 @@ def load_page_index_cache(name, size, target_offset):
 
         print("[INDEX] persistent cache hit: pages=%d bytes=%d" % (pages, size))
         return True
+    except OSError as e:
+        if e.args and e.args[0] == 2:
+            print("[INDEX] cache miss: no saved cache")
+        else:
+            print("[INDEX] cache load ignored:", e)
+        return False
     except Exception as e:
         print("[INDEX] cache load ignored:", e)
         return False
@@ -1278,7 +1287,13 @@ def save_page_index_cache(name, size):
             len(name_bytes),
             total_pages
         )
-        payload = page_offsets.tobytes()
+        # MicroPython array.array may not provide tobytes(); serialize each
+        # 32-bit offset explicitly as little-endian instead.
+        payload = bytearray(total_pages * 4)
+        for i in range(total_pages):
+            packed_offset = struct.pack("<I", page_offsets[i])
+            start = i * 4
+            payload[start:start + 4] = packed_offset
         crc = binascii.crc32(header + name_bytes + payload) & 0xffffffff
 
         with open(temp_name, "wb") as cache:
