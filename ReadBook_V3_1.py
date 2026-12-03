@@ -315,23 +315,43 @@ def state_crc(data):
 def read_state_slot(name):
     try:
         with open(name, "r") as f:
-            data = json.load(f)
-        if not isinstance(data, dict):
+            stored = json.load(f)
+
+        if not isinstance(stored, dict):
             return None
-        seq = int(data.get("seq", -1))
-        crc = data.get("crc", None)
+
+        # 新格式：CRC 校验直接针对保存的原始 JSON 文本，不重新序列化
+        if "payload" in stored:
+            payload = stored.get("payload")
+            crc = stored.get("crc", -1)
+            if not isinstance(payload, str):
+                return None
+            actual_crc = binascii.crc32(payload.encode("utf-8")) & 0xffffffff
+            if int(crc) != actual_crc:
+                print("State CRC error:", name)
+                return None
+            data = json.loads(payload)
+            if not isinstance(data, dict):
+                return None
+            if int(data.get("seq", -1)) < 0:
+                return None
+            return data
+
+        # 兼容旧版状态文件
+        seq = int(stored.get("seq", -1))
+        crc = stored.get("crc", None)
         if seq < 0:
             return None
-        # 兼容V3旧版无CRC状态：首次读取后会在下一次保存时迁移为CRC格式
         if crc is None:
             print("Legacy state (no CRC):", name)
-            return data
-        check = dict(data)
+            return stored
+        check = dict(stored)
         del check["crc"]
         if int(crc) != state_crc(check):
             print("State CRC error:", name)
             return None
-        return data
+        return stored
+
     except Exception as e:
         print("State read error:", name, e)
         return None
@@ -450,29 +470,35 @@ def save_state():
         print("State normalize error:", e)
         return
 
-    data["crc"] = state_crc(data)
-
     try:
 
-        # 统一使用 json.dumps 生成完整文本，避免 json.dump 与 json.dumps
-        # 在不同 MicroPython 版本中的序列化差异造成 CRC 不一致
-        state_text = json.dumps(data)
+        # 对状态内容只序列化一次；CRC 针对这段原始文本计算
+        payload = json.dumps(data)
+        payload_crc = binascii.crc32(payload.encode("utf-8")) & 0xffffffff
+        envelope = {
+            "payload": payload,
+            "crc": payload_crc
+        }
+        state_text = json.dumps(envelope)
 
         # 先写临时文件
         with open(STATE_TMP, "w") as f:
             f.write(state_text)
 
-        # 验证临时文件可以重新读取
+        # 重新读取外层容器，直接校验原始 payload 字符串
         with open(STATE_TMP, "r") as f:
             check = json.load(f)
 
-        if int(check.get("seq", -1)) != state_sequence + 1:
-            raise ValueError("State sequence verification failed")
+        check_payload = check.get("payload", "")
         stored_crc = int(check.get("crc", -1))
-        verify = dict(check)
-        del verify["crc"]
-        if stored_crc != state_crc(verify):
+        actual_crc = binascii.crc32(check_payload.encode("utf-8")) & 0xffffffff
+
+        if stored_crc != actual_crc:
             raise ValueError("State CRC verification failed")
+
+        verified_data = json.loads(check_payload)
+        if int(verified_data.get("seq", -1)) != state_sequence + 1:
+            raise ValueError("State sequence verification failed")
 
         # 删除目标槽位，不删除另一个有效备份
         try:
