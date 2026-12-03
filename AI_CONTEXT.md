@@ -1,0 +1,211 @@
+# RP2040 FusionPixel TXT Reader V3.1 — AI Project Context
+
+> Purpose: This document is a machine-readable project guide for AI assistants and developers. It describes the implementation in `ReadBook_V3_1.py` on branch `feature/readbook-v3-1-stability`.
+> Source of truth: the Python source code. If this document and the source disagree, inspect the source and update this document.
+
+## 1. Project overview
+
+- Project: lightweight TXT e-book reader for Raspberry Pi Pico RP2040.
+- Runtime: MicroPython v1.29.0.
+- Display: 128x64 SH1106 SPI OLED, rotated 180 degrees.
+- Font: `FusionPixel_12.bmf`, loaded through `ufont.BMFont`.
+- Main program: `ReadBook_V3_1.py`.
+- Display driver: `sh1106.py`.
+- Font renderer: `ufont.py`.
+- Font file: `FusionPixel_12.bmf`.
+- Text files: UTF-8 `.txt` files in the Pico root directory.
+- The reader is designed for constrained RAM: it reads text incrementally instead of loading a whole book into memory.
+
+## 2. Hardware wiring
+
+| Component signal | Pico GPIO / pin |
+|---|---|
+| OLED GND | GND, physical pin 38 |
+| OLED VCC | 3V3(OUT), physical pin 36 |
+| OLED D0 / SCK | GP18, physical pin 24 |
+| OLED D1 / MOSI | GP19, physical pin 25 |
+| OLED RES | GP20, physical pin 26 |
+| OLED DC | GP16, physical pin 21 |
+| OLED CS | GP17, physical pin 22 |
+| Previous / menu-up button | GP14 to GND |
+| Next / menu-down button | GP15 to GND |
+
+Buttons use internal pull-up resistors. A pressed button reads low.
+
+## 3. Implemented user-facing features
+
+### Reading and text layout
+
+- Scans the root directory for `.txt` files; maximum discovered file count is 30.
+- Opens UTF-8 text files and decodes UTF-8 characters incrementally.
+- Reads from file offsets; does not load the entire book into RAM.
+- Displays up to 4 body rows per page.
+- Uses a 128-pixel line width.
+- Character width estimate: 8 pixels for ASCII, 12 pixels for non-ASCII characters.
+- Skips blank lines and lines containing only whitespace; skipped lines do not consume display rows.
+- Indents the first rendered line of a paragraph by 24 pixels (three ASCII spaces in the current rendering path); automatic wrapped continuation lines are intended to remain unindented.
+- Attempts to keep Chinese punctuation from appearing at the beginning of a wrapped line.
+- Shows current page and estimated/derived total page count at the bottom-right as `Pcurrent/total`, using a built-in 5x7 bitmap font.
+- Does not display a book title or a bottom progress bar on the reading screen.
+- If the custom font cannot be loaded, falls back to the OLED built-in text renderer; Chinese text is not supported by that fallback.
+
+### Page navigation
+
+- GP14: previous page while reading.
+- GP15: next page while reading.
+- Maintains a short in-RAM page-offset history (maximum 32 entries) to support previous-page navigation.
+- Supports direct page-number navigation through the Go To Page menu.
+- Total pages are counted by scanning the file with the reader's page-splitting logic. This can take time for large books.
+- Automatic page turning can be enabled or disabled.
+- Automatic page-turn interval options: 2, 3, 5, 8, 10, 15, 20, or 30 seconds.
+
+### Menu and library functions
+
+The main menu contains:
+
+1. Continue reading
+2. Select book
+3. Auto page-turn on/off
+4. Page-turn speed
+5. Night mode
+6. Go to page
+7. Save bookmark
+8. Load bookmark
+9. Bookmark list
+10. Reading history
+11. Chapter list
+12. Language
+13. Save and exit
+
+- File picker browses discovered TXT files.
+- Bookmark storage limit: 3 entries. A bookmark stores filename, byte offset, and page number.
+- Reading history storage limit: 5 books. The most recently opened book is placed first; an existing entry for the same filename is replaced.
+- Chapter scanner stores up to 20 chapter headings.
+- Chapter heading detection is a simple prefix match for `第`, `Chapter`, `CHAPTER`, `chapter`, `卷`, and `篇`.
+- Chapter scanning reads physical lines with a maximum read length of 128 bytes and stores the heading text (up to 18 characters) and its file offset. This is heuristic, not a full EPUB/TXT chapter parser.
+- Night mode inverts foreground/background display colors.
+- UI language can be toggled between English and Simplified Chinese. The selected language is persisted.
+- Main menu, file picker, bookmark/history/chapter pages, Go To Page screen, startup empty-library screen, and mapped status messages have bilingual labels.
+
+### Button interaction
+
+- GP14 short press: previous page / previous list item.
+- GP15 short press: next page / next list item.
+- Press both buttons briefly: open menu from reader; confirm/select in menus and sub-pages.
+- Press both buttons for at least 900 ms: save state and return to reader.
+- Single-button long hold repeats navigation after an initial 450 ms delay, then every 180 ms.
+- Debounce interval: 35 ms.
+- In the Go To Page screen, GP14 decreases the target page and GP15 increases it; both buttons briefly confirms.
+
+## 4. Persistence and recovery
+
+Persistent files in the Pico root directory:
+
+- `reader_a.json`: state backup slot A.
+- `reader_b.json`: state backup slot B.
+- `reader_tmp.json`: temporary file used during a save operation.
+
+Persisted values include:
+
+- Monotonically increasing state sequence number.
+- Current filename.
+- Current byte offset and page number.
+- Bookmarks.
+- Reading history.
+- Auto page-turn setting and speed.
+- Night mode.
+- UI language.
+
+Save behavior:
+
+- Periodic save when state is dirty, after approximately 10 seconds.
+- Save after every 5 page changes.
+- Important actions such as bookmark save and menu changes also trigger saves.
+- Uses alternating A/B slots and a temporary file so that the other slot remains as a fallback during a save.
+- Current source supports the newer envelope format: outer JSON object with a `payload` string and a CRC32 value. CRC32 is calculated over the UTF-8 bytes of the exact payload string. On read, the payload CRC is checked before parsing the payload JSON.
+- Reader also contains compatibility handling for earlier flat JSON state files, including legacy files without CRC.
+- Do not delete `reader_a.json` or `reader_b.json` during normal program updates: they may contain the user's reading progress and bookmarks.
+
+**Important validation status:** the new payload-based CRC implementation has been committed, but it has not yet been confirmed by a successful physical Pico save/reboot test. If `Save state error: State CRC verification failed` appears, capture the complete Thonny Shell output and inspect the exact temporary file contents and MicroPython filesystem behavior before making further assumptions.
+
+## 5. Memory management
+
+- Page cache limit: 8 pages.
+- Cache logic attempts to keep at least approximately 30 KB free RAM and shrinks the cache toward a minimum of 3 pages when memory is low.
+- Uses garbage collection during reading and page changes.
+- Does not build a complete page index for the book.
+- Chapter list limit: 20; bookmarks limit: 3; history limit: 5.
+- These are best-effort low-memory safeguards, not a guarantee that every very large file will fit or run without memory pressure.
+
+## 6. Important implementation constants
+
+| Constant | Current value | Meaning |
+|---|---:|---|
+| `PAGE_LINES` | 4 | Body rows per page |
+| `SCREEN_WIDTH` | 128 | OLED width in pixels |
+| `MAX_BOOKMARKS` | 3 | Maximum bookmarks |
+| `MAX_HISTORY` | 5 | Maximum reading-history entries |
+| `MAX_CHAPTERS` | 20 | Maximum detected chapter headings |
+| `MAX_FILES` | 30 | Maximum TXT files listed |
+| `PAGE_CACHE_LIMIT` | 8 | Maximum cached pages |
+| `CACHE_MIN_FREE` | 30000 | Approximate free-RAM threshold |
+| `SAVE_INTERVAL` | 10000 ms | Periodic save interval |
+| `SAVE_EVERY_PAGES` | 5 | Save after this many page changes |
+| `COMBO_LONG_MS` | 900 ms | Two-button long-press threshold |
+| `DEBOUNCE_MS` | 35 ms | Button debounce interval |
+| `REPEAT_DELAY` | 450 ms | Single-button repeat start delay |
+| `REPEAT_INTERVAL` | 180 ms | Single-button repeat interval |
+
+## 7. Current source layout
+
+The main source is organized approximately as follows:
+
+- Configuration and hardware initialization.
+- OLED rendering helpers and page-number bitmap font.
+- Root-directory TXT file scanning.
+- A/B state persistence, CRC verification, and legacy compatibility.
+- UTF-8 character decoding and character-width calculation.
+- Incremental page reader, blank-line filtering, paragraph indentation, punctuation wrapping.
+- Page cache and reader display.
+- Reading-history update and book opening.
+- Next/previous page navigation and direct page jump.
+- Chapter scanning.
+- Bookmark save/load.
+- Bilingual messages and menu.
+- File picker, bookmark list, history list, chapter list, and page-jump screen.
+- Two-button combo handling, single-button navigation, debounce and repeat.
+- Startup recovery and main event loop.
+
+## 8. Known limitations and test items
+
+These items must not be described as verified until tested on the actual Pico:
+
+1. Confirm the current payload-based CRC format can save, reboot, and restore state on MicroPython v1.29.0. Earlier builds repeatedly printed `Save state error: State CRC verification failed`.
+2. Confirm the A/B slot rotation and rename behavior on the Pico filesystem under power interruption.
+3. Confirm paragraph indentation at page boundaries and with LF, CRLF, and CR line endings. Current code infers paragraph starts from the byte immediately before the page offset.
+4. Blank-line filtering removes vertical paragraph spacing by design. The current code also filters lines containing only whitespace.
+5. Confirm the FusionPixel font contains all Chinese characters used by menus and status messages; missing glyphs depend on the font renderer's fallback behavior.
+6. Long filenames and long chapter headings may exceed the 128-pixel display width; current screens do not implement horizontal scrolling or full text ellipsis.
+7. Chapter detection is heuristic and may miss headings or classify ordinary lines beginning with one of the configured prefixes.
+8. Page counting scans the whole book and can be slow for large files.
+9. The font fallback path uses the OLED's built-in text drawing and cannot correctly render Chinese.
+10. The current page cache and free-RAM thresholds are approximate; very large books and long sessions require real-device testing.
+
+## 9. Development and update rules for AI assistants
+
+- Repository: `ankpsx/RP2040test`.
+- Active development branch: `feature/readbook-v3-1-stability`.
+- Main file: `ReadBook_V3_1.py`.
+- Before modifying the main program, fetch the latest branch version and current blob SHA. Update sequentially using that latest SHA; do not issue parallel writes to the same path.
+- Preserve the user's existing hardware wiring and the selected `FusionPixel_12.bmf` font unless the user explicitly requests a change.
+- Do not overwrite the older `ReadBook.py` unless explicitly requested.
+- Do not delete or reset `reader_a.json` or `reader_b.json`; they contain user data.
+- Make narrowly scoped changes, then inspect the updated source and report exactly what changed.
+- Distinguish code committed to GitHub from code tested on physical hardware. Never claim physical validation unless the user reports it or a real device test is available.
+- When changing behavior, update this document so future AI assistants have an accurate project specification.
+
+## 10. Relevant GitHub source links
+
+- Main program: https://github.com/ankpsx/RP2040test/blob/feature/readbook-v3-1-stability/ReadBook_V3_1.py
+- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/feature/readbook-v3-1-stability/ReadBook_V3_1.py
+- This document: https://github.com/ankpsx/RP2040test/blob/feature/readbook-v3-1-stability/AI_CONTEXT.md
