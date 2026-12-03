@@ -774,7 +774,9 @@ def read_page(offset):
         item = page_cache[i]
         if item[0] == offset:
             page_cache.append(page_cache.pop(i))
-            return list(item[1]), item[2], item[3]
+            # Cached row lists are read-only after insertion; return the existing
+            # list directly to avoid allocating/copying a new list on every hit.
+            return item[1], item[2], item[3]
 
     rows, next_pos, more = _read_page_uncached(offset)
     try:
