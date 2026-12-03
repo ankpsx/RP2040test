@@ -384,7 +384,26 @@ The background index parser is now a resumable generator. It preserves the index
 - The index offset array and sparse checkpoints are still written only when a complete page boundary is reached.
 - Diagnostic output now reports `slices`, configured `budget`, cumulative parser time, average/maximum parser time per page, and average/maximum slice duration. A slice can slightly exceed 4ms because one UTF-8 decode/parse operation is indivisible and because page-completion bookkeeping may occur in the same slice.
 
-**Hardware status:** code committed; pending Pico physical acceptance. Verify final page count and index entries (expected 858/858 for the reference TXT), page contents and page-number consistency, GP14/GP15 navigation during and after indexing, P1 boundary, Chinese punctuation, paragraph indentation, and blank-line behavior. Capture the final `[TIMING] background index complete` and `[TIMING] index breakdown` lines. In particular, confirm `max_slice` is materially lower than the previous 28.68ms whole-page step. Do not mark PASS until the physical test is confirmed.
+**Hardware status:** the hotfixed build was run on the Pico after a soft reboot and successfully started, opened the reference TXT, and completed the full background index. The reported result was:
+
+| Diagnostic metric | Hotfix Pico result |
+|---|---:|
+| Background indexing wall time | 117,747.3ms |
+| Pages / index entries | 858 / 858 |
+| Slices | 4,541 |
+| Configured slice budget | 4.0ms |
+| Average / maximum slice | 3.93ms / 17.26ms |
+| Parser cumulative time | 16,003.5ms |
+| Average / maximum page parse | 18.65ms / 36.68ms |
+| Index writes | 92.9ms |
+| Other active work | 1,771.3ms |
+| Active / estimated wait time | 17,867.7ms / 99,879.6ms |
+| First-page render / open_book total | 213.4ms / 228.6ms |
+| Program-to-reader | 390.6ms |
+
+The 4ms budget is a target, not a strict upper bound: an indivisible UTF-8 decode/parse operation or page-completion bookkeeping can make an individual slice longer. The measured maximum slice (17.26ms) is lower than the earlier diagnostic maximum whole-step time (35.10ms), while average slice time is close to the configured budget. These are different diagnostic quantities and should not be treated as a perfectly controlled before/after benchmark. The maximum page-parse time (36.68ms) is cumulative across the slices used to parse a page, not a single blocking slice.
+
+**Acceptance status: partially verified; not yet PASS.** Startup recovery, opening the TXT, and completion at 858 pages / 858 index entries are confirmed by this run. Still require user confirmation of GP14/GP15 responsiveness during indexing, forward/backward navigation after indexing, P1 boundary protection, page contents/page-number consistency, Chinese punctuation, paragraph indentation, and blank-line behavior. Do not claim full Phase 2 acceptance until these checks are physically confirmed.
 
 ## 14. Relevant GitHub links
 
