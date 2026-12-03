@@ -21,6 +21,7 @@
 # ============================================================
 
 from machine import Pin, SPI
+import machine
 import sh1106
 import ufont
 import time
@@ -44,6 +45,10 @@ PAGE_LINES = 4
 SCREEN_WIDTH = 128
 
 SPEEDS = [2, 3, 5, 8, 10, 15, 20, 30]
+
+# 自动深度休眠选项（分钟）；0 表示关闭
+SLEEP_OPTIONS = [0, 1, 3, 5, 10, 15, 30]
+DEFAULT_SLEEP_INDEX = 3  # 默认 5 分钟
 
 MAX_BOOKMARKS = 3
 MAX_HISTORY = 5
@@ -176,6 +181,8 @@ speed_index = 2
 auto_mode = True
 night_mode = False
 ui_language = "en"  # "en" or "zh"
+sleep_index = DEFAULT_SLEEP_INDEX
+last_activity_time = time.ticks_ms()
 
 state_sequence = 0
 state_slot = 0
@@ -401,6 +408,7 @@ def load_state():
     global auto_mode
     global night_mode
     global ui_language
+    global sleep_index
 
     a = read_state_slot(STATE_A)
     b = read_state_slot(STATE_B)
@@ -447,6 +455,9 @@ def load_state():
 
         night_mode = bool(data.get("night", False))
         ui_language = data.get("language", "en")
+        sleep_index = int(data.get("sleep", DEFAULT_SLEEP_INDEX))
+        if sleep_index < 0 or sleep_index >= len(SLEEP_OPTIONS):
+            sleep_index = DEFAULT_SLEEP_INDEX
         if ui_language not in ("en", "zh"):
             ui_language = "en"
 
@@ -490,7 +501,8 @@ def save_state():
         "speed": speed_index,
         "auto": auto_mode,
         "night": night_mode,
-        "language": ui_language
+        "language": ui_language,
+        "sleep": sleep_index
     }
     # 先经过 JSON 往返规范化数据类型（例如 tuple 会变成 list），
     # 确保写入前与重新读取后的 CRC 输入完全一致。
@@ -1270,7 +1282,8 @@ MENU_ITEMS_EN = [
     "READ HISTORY",
     "CHAPTER LIST",
     "LANGUAGE",
-    "SAVE AND EXIT"
+    "SAVE AND EXIT",
+    "AUTO SLEEP"
 ]
 
 MENU_ITEMS_ZH = [
@@ -1286,7 +1299,8 @@ MENU_ITEMS_ZH = [
     "阅读历史",
     "章节列表",
     "语言设置",
-    "保存并退出"
+    "保存并退出",
+    "自动休眠"
 ]
 
 # 保留菜单导航使用的项目总数
@@ -1339,6 +1353,13 @@ def show_menu():
             else:
                 label = "LANG: ENGLISH"
 
+        elif index == 13:
+            minutes = SLEEP_OPTIONS[sleep_index]
+            if ui_language == "zh":
+                label = "休眠：关闭" if minutes == 0 else "休眠：%d分钟" % minutes
+            else:
+                label = "SLEEP: OFF" if minutes == 0 else "SLEEP: %d MIN" % minutes
+
         prefix = "> " if index == menu_index else "  "
 
         # 使用 FusionPixel 字库绘制，以支持简体中文。
@@ -1367,6 +1388,7 @@ def menu_select():
     global history_index_ui
     global chapter_index
     global ui_language
+    global sleep_index
 
     if menu_index == 0:
 
@@ -1464,6 +1486,14 @@ def menu_select():
         screen_mode = "reader"
 
         show_page()
+
+    elif menu_index == 13:
+
+        sleep_index = (sleep_index + 1) % len(SLEEP_OPTIONS)
+
+        save_state()
+
+        show_menu()
 
 
 # ============================================================
@@ -1983,6 +2013,7 @@ def scan_buttons():
 
     global combo_start
     global combo_long_done
+    global last_activity_time
 
     now = time.ticks_ms()
 
@@ -1993,10 +2024,12 @@ def scan_buttons():
     if raw_p != prev_raw:
         prev_raw = raw_p
         prev_change_time = now
+        last_activity_time = now
 
     if raw_n != next_raw:
         next_raw = raw_n
         next_change_time = now
+        last_activity_time = now
 
     # 消抖
     if time.ticks_diff(now, prev_change_time) >= DEBOUNCE_MS:
@@ -2226,13 +2259,101 @@ except Exception as e:
     oled.show()
 
 
+
 # ============================================================
-# 38. 主循环
+# 38. 自动深度休眠（RP2040 dormant）
+# ============================================================
+
+def enter_deep_sleep():
+    global last_activity_time
+    global last_auto_time
+    global prev_raw, next_raw
+    global prev_stable, next_stable
+    global prev_down_time, next_down_time
+    global prev_long, next_long
+    global combo_start, combo_long_done
+
+    # 休眠前先保存阅读位置；若保存失败则暂不休眠
+    save_state()
+    if dirty:
+        last_activity_time = time.ticks_ms()
+        return
+
+    # 只允许在按键均已松开时进入休眠，避免错过唤醒边沿
+    while btn_prev.value() == 0 or btn_next.value() == 0:
+        time.sleep_ms(20)
+
+    # SH1106 关闭显示，减少屏幕耗电；RAM 中的帧缓冲仍保留
+    try:
+        oled.sleep(True)
+    except Exception as e:
+        print("OLED sleep error:", e)
+
+    # RP2040 IO_BANK0 DORMANT_WAKE_INTE1:
+    # GP14 EDGE_LOW = bit 26，GP15 EDGE_LOW = bit 30。
+    # 两个按键均为 GPIO 内部上拉、按下接地。
+    wake_reg = 0x40014164
+    wake_mask = (1 << 26) | (1 << 30)
+    old_wake = 0
+
+    try:
+        old_wake = machine.mem32[wake_reg]
+        machine.mem32[wake_reg] = old_wake | wake_mask
+
+        print("Entering dormant sleep; press GP14 or GP15 to wake.")
+        # RP2 MicroPython 无参数 lightsleep() 进入 dormant；
+        # 配置的 GPIO dormant IRQ 触发后从此处继续执行。
+        machine.lightsleep()
+
+    except Exception as e:
+        print("Deep sleep error:", e)
+
+    finally:
+        try:
+            machine.mem32[wake_reg] = old_wake
+        except Exception:
+            pass
+
+    # 唤醒键只负责唤醒，不把这次按下误当成翻页指令
+    while btn_prev.value() == 0 or btn_next.value() == 0:
+        time.sleep_ms(20)
+
+    now = time.ticks_ms()
+    prev_raw = 1
+    next_raw = 1
+    prev_stable = 1
+    next_stable = 1
+    prev_down_time = 0
+    next_down_time = 0
+    prev_long = False
+    next_long = False
+    combo_start = None
+    combo_long_done = False
+
+    last_activity_time = now
+    last_auto_time = now
+
+    # dormant 唤醒后恢复 OLED，并重新绘制当前阅读页
+    try:
+        oled.sleep(False)
+        if screen_mode == "reader" and current_file:
+            show_page()
+        else:
+            show_menu()
+    except Exception as e:
+        print("Display resume error:", e)
+        oled.sleep(False)
+        show_page()
+
+
+# ============================================================
+# 39. 主循环
 # ============================================================
 
 last_auto_time = time.ticks_ms()
 
 last_save_time = time.ticks_ms()
+last_activity_time = time.ticks_ms()
 
 while True:
 
@@ -2263,6 +2384,16 @@ while True:
         if time.ticks_diff(now, last_save_time) >= SAVE_INTERVAL:
 
             save_state()
+
+    # 无操作达到设定时间后进入深度休眠；自动翻页不算人工操作
+    sleep_minutes = SLEEP_OPTIONS[sleep_index]
+    if (
+        sleep_minutes > 0
+        and btn_prev.value() == 1
+        and btn_next.value() == 1
+        and time.ticks_diff(now, last_activity_time) >= sleep_minutes * 60000
+    ):
+        enter_deep_sleep()
 
     # 轻量垃圾回收
     time.sleep_ms(20)
