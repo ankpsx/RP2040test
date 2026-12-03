@@ -431,7 +431,7 @@ The current code now:
 
 **PASS — automatic standby is suppressed during background indexing.** The user confirmed that the automatic-standby timeout was set to 1 minute for this 112.8-second indexing run. The reader remained active and completed all 858 pages / 858 index entries without entering standby. This directly verifies that indexing continues even when its duration exceeds the configured inactivity timeout.
 
-**Still pending:** verify that normal automatic standby resumes after indexing completes and the full configured 1-minute idle period elapses.
+**PASS — normal automatic standby resumes after indexing.** The user confirmed that, after the background index completed, the reader correctly entered standby after the configured 1-minute idle period. This completes the real-device verification of both sides of the standby fix: standby is suppressed while indexing is active, then restored normally after indexing finishes.
 
 ## 14. Relevant GitHub links
 
