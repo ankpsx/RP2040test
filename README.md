@@ -363,7 +363,7 @@ All times are reported in milliseconds. The counters reset whenever a new book i
 | Average / maximum step | 18.10ms / 35.10ms |
 | Pages / index entries | 858 / 858 |
 
-The parser accounts for nearly all measured active work. The wait estimate includes main-loop sleeps and user button activity; it is not pure scheduler overhead. The earlier 116,684ms result remains the no-interaction reference baseline, and the 39,200.9ms run must not be treated as a direct speedup comparison.
+The parser accounts for nearly all measured active work. The wait estimate includes main-loop sleeps and user button activity; it is not pure scheduler overhead. The earlier 116,684ms result remains the no-interaction reference baseline. The subsequent 29,814.7ms index-only parser run was confirmed by the user to have no button input; it is the clean no-input comparison for the optimized parser.
 
 ## 13.1. Index-only page-boundary parser (2026-12-04)
 
@@ -371,7 +371,7 @@ The background index now calls `_read_page_uncached(..., build_rows=False)`. Thi
 
 This is a narrowly scoped allocation-reduction optimization. It does not batch multiple pages, change the main-loop delay, alter button priority, or change index data structures. It still decodes characters one at a time; buffered UTF-8 scanning is a possible later experiment only after this version is physically validated.
 
-**Hardware status:** partially verified on Pico. The latest run completed with `pages=858` and `index=858`; parser time was 11,989.8ms, average/max page parse was 13.97ms / 28.58ms, and wall time was 29,814.7ms. Compared with the earlier button-use diagnostic run, parser cumulative time and average parse time decreased by about 22.2%, while wall time decreased by about 24.0%; because both runs included user button activity, this is an observed comparison rather than a controlled benchmark. The user has not yet confirmed a full pagination/layout regression check for the index-only mode. Keep this optimization pending full physical acceptance until punctuation boundaries, paragraph indentation, blank-line handling, available line-ending cases, and forward/backward navigation during and after indexing are checked.
+**Hardware status:** partially verified on Pico. The latest no-button run completed with `pages=858` and `index=858`; parser time was 11,989.8ms, average/max page parse was 13.97ms / 28.58ms, and wall time was 29,814.7ms. Compared with the previous 39,200.9ms run (during which the user operated the buttons), parser cumulative time decreased by about 22.2%, average page parse decreased by about 22.2%, and wall time decreased by about 24.0%. This is a useful observed comparison, but the earlier run included input pauses. The user has not yet confirmed a full pagination/layout regression check for the index-only mode. Keep this optimization pending full physical acceptance until punctuation boundaries, paragraph indentation, blank-line handling, available line-ending cases, and forward/backward navigation during and after indexing are checked.
 
 ## 14. Relevant GitHub links
 
@@ -381,3 +381,17 @@ This is a narrowly scoped allocation-reduction optimization. It does not batch m
 - Main program: https://github.com/ankpsx/RP2040test/blob/main/main.py
 - Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main/main.py
 - This README: https://github.com/ankpsx/RP2040test/blob/main/README.md
+
+
+## 13.2. Phase 2 — resumable background index time slices (2026-12-04)
+
+The background index parser is now a resumable generator. It preserves the index-only page-boundary rules and yields at UTF-8 character boundaries, retaining its file position, current row width, paragraph-indent state, blank-line state, and punctuation rollback state between main-loop iterations.
+
+- Initial work budget: `INDEX_SCAN_BUDGET_US = 4000` (4ms).
+- The main loop still scans GP14/GP15 before running background indexing.
+- Background indexing remains paused while either button is held.
+- The existing 20ms main-loop sleep, button debounce/repeat timing, OLED driver, font, and normal page-rendering path are unchanged.
+- The index offset array and sparse checkpoints are still written only when a complete page boundary is reached.
+- Diagnostic output now reports `slices`, configured `budget`, cumulative parser time, average/maximum parser time per page, and average/maximum slice duration. A slice can slightly exceed 4ms because one UTF-8 decode/parse operation is indivisible and because page-completion bookkeeping may occur in the same slice.
+
+**Hardware status:** code committed; pending Pico physical acceptance. Verify final page count and index entries (expected 858/858 for the reference TXT), page contents and page-number consistency, GP14/GP15 navigation during and after indexing, P1 boundary, Chinese punctuation, paragraph indentation, and blank-line behavior. Capture the final `[TIMING] background index complete` and `[TIMING] index breakdown` lines. In particular, confirm `max_slice` is materially lower than the previous 28.68ms whole-page step. Do not mark PASS until the physical test is confirmed.
