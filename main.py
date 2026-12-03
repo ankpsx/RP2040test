@@ -173,6 +173,10 @@ pages_since_save = 0
 page_history = [0]
 history_index = 0
 
+# 每隔32页记录一个文件偏移，供快速定位上一页使用
+PAGE_CHECKPOINT_INTERVAL = 32
+page_checkpoints = [0]
+
 bookmarks = []
 reading_history = []
 chapters = []
@@ -866,9 +870,12 @@ def update_reading_history():
 
 def count_book_pages():
     # 使用与实际阅读相同的分页规则，准确统计总页数。
-    # 统计时不使用页面缓存，避免占用额外 RAM。
+    # 同时每隔32页记录一个偏移，上一页定位最多只需扫描约32页。
+    global page_checkpoints
+
     total = 0
     pos = 0
+    page_checkpoints = [0]
 
     while pos < file_size:
         rows, next_pos, more = _read_page_uncached(pos)
@@ -878,6 +885,9 @@ def count_book_pages():
 
         total += 1
         pos = next_pos
+
+        if total % PAGE_CHECKPOINT_INTERVAL == 0 and more:
+            page_checkpoints.append(pos)
 
         if not more:
             break
@@ -1006,12 +1016,16 @@ def next_page():
 # ============================================================
 
 def find_previous_page_offset(target_offset):
-    # 不建立整本书的页码索引；当短期历史用完时，
-    # 从文件开头按正式分页规则重新扫描，找出目标页的前一页。
+    # 从离目标位置最近的前置检查点开始扫描，避免每次从文件开头重扫。
     if target_offset <= 0:
         return None
 
     pos = 0
+    for checkpoint in page_checkpoints:
+        if checkpoint < target_offset:
+            pos = checkpoint
+        else:
+            break
 
     while pos < target_offset:
         rows, next_pos, more = _read_page_uncached(pos)
