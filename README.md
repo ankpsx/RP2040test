@@ -429,7 +429,9 @@ The current code now:
 | Other active work | 1,802.3ms |
 | Active / estimated wait time | 18,386.0ms / 94,383.5ms |
 
-This confirms startup and full index completion on the updated code. The log contains no standby-entry message before index completion; however, the configured timeout used in this run was not stated, so the specific test condition (timeout shorter than the scan duration) is not yet conclusively documented. Also confirm that normal automatic standby still occurs after the full configured idle period following index completion.
+**PASS — automatic standby is suppressed during background indexing.** The user confirmed that the automatic-standby timeout was set to 1 minute for this 112.8-second indexing run. The reader remained active and completed all 858 pages / 858 index entries without entering standby. This directly verifies that indexing continues even when its duration exceeds the configured inactivity timeout.
+
+**Still pending:** verify that normal automatic standby resumes after indexing completes and the full configured 1-minute idle period elapses.
 
 ## 14. Relevant GitHub links
 
