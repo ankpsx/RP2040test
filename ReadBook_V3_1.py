@@ -400,6 +400,14 @@ def save_state():
         "auto": auto_mode,
         "night": night_mode
     }
+    # 先经过 JSON 往返规范化数据类型（例如 tuple 会变成 list），
+    # 确保写入前与重新读取后的 CRC 输入完全一致。
+    try:
+        data = json.loads(json.dumps(data))
+    except Exception as e:
+        print("State normalize error:", e)
+        return
+
     data["crc"] = state_crc(data)
 
     try:
