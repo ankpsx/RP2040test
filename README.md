@@ -522,6 +522,16 @@ The latest ufont.py keeps the existing 64-entry FIFO bitmap cache and adds one r
 
 **Hardware status: PASS for display and navigation regression.** The user confirmed Chinese, English, punctuation, and forward/backward navigation are normal after installing this build. The reported 14 draw samples averaged approximately 163.9ms (median 171.8ms; range 114.7–208.8ms), compared with the previous measured average of about 165.9ms. This is a small improvement and not yet a conclusive performance gain; long-session RAM behavior remains to be monitored.
 
+## 13.8. Phase 4.4 — reuse the preallocated row framebuffer (2026-12-04)
+
+The next rendering experiment removes the per-row FrameBuffer construction from the row flush function. The existing reusable 128x12 MONO_HLSB framebuffer is passed directly to display.blit() rather than creating a variable-width view for each line.
+
+- This removes up to four temporary FrameBuffer objects per reading page (and additional ones if a line is split into multiple segments by tabs).
+- The full 128-pixel row is transferred; the page is cleared before body rendering, so blank pixels in the staged row intentionally preserve the cleared background. The display clips pixels beyond its right edge.
+- Glyph composition, character advances, line wrapping, page parsing, page offsets, font data, night-mode selection, OLED driver, SPI clock, buttons, and persistent reader state are unchanged.
+- The experiment trades a potentially wider source blit for fewer per-row object allocations. It is not assumed to be faster until measured on the physical Pico.
+
+**Hardware status: code committed; physical verification and timing comparison pending.** After installing the new ufont.py, verify Chinese/English/punctuation, short and full-width lines, tabs if present, line ends, night mode, and forward/backward navigation. Compare a similar set of draw samples against the Phase 4.3 baseline of 146.4ms average. If draw time regresses, revert this experiment.
 ## 13.7. Phase 4.3 — batch glyphs into reusable SH1106 text rows (2026-12-04)
 
 The SH1106-specific 12px monochrome path now composes each continuous text row in a reusable 128x12 MONO_HLSB staging buffer, then transfers the clipped used width to the display framebuffer with one display-side blit.
