@@ -204,11 +204,16 @@ class BMFont:
 
     def _flush_mono_line(self, display, has_glyph, origin_x, line_y, line_width):
         if has_glyph and line_width > 0:
-            # Reuse the already-created 128x12 framebuffer instead of allocating
-            # a variable-width FrameBuffer for every text row. The SH1106 clips
-            # the source at the display edge; blank pixels are intentional
-            # because the page is cleared before body text is rendered.
-            display.blit(self._line_fb, origin_x, line_y)
+            # Keep the backing stride at 128 pixels while limiting the visible
+            # source width to the actual line extent.
+            line_view = framebuf.FrameBuffer(
+                self._line_buffer,
+                line_width,
+                self.font_size,
+                framebuf.MONO_HLSB,
+                128
+            )
+            display.blit(line_view, origin_x, line_y)
 
         self._line_fb.fill(0)
 
