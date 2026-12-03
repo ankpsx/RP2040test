@@ -229,7 +229,7 @@ Initializing...
 Entering dormant sleep; press GP14 or GP15 to wake.
 ```
 
-The user reported no additional Thonny Shell output after wake. Do not use the absence of a post-wake serial message as evidence of failed wake-up: the physical acceptance criteria above were met through display restoration, preserved reading position, and normal operation of both buttons.
+The user initially reported no additional Thonny Shell output after wake. This did not indicate that the MCU failed to wake: the OLED, reading position, and both buttons resumed. Subsequent troubleshooting clarified that USB CDC communication itself did not recover until the USB cable was unplugged and reconnected.
 
 This historical test validates the user-visible dormant-sleep and resume flow only. USB CDC communication did not recover after wake until the user unplugged and reconnected USB. The current source replaces dormant sleep with timed light sleep intended to preserve USB CDC; that change requires a new physical test. No actual sleep-current measurement has been made.
 
