@@ -29,6 +29,7 @@ import os
 import gc
 import json
 import binascii
+from array import array
 
 
 # ============================================================
@@ -174,9 +175,10 @@ page_render_count = 0  # 每16页集中回收一次垃圾，避免每页翻页�
 page_history = [0]
 history_index = 0
 
-# 每隔32页记录一个文件偏移，供快速定位上一页使用
+# 每页文件偏移使用紧凑的无符号整数数组保存；内存不足时退回稀疏检查点
 PAGE_CHECKPOINT_INTERVAL = 32
 page_checkpoints = [0]
+page_offsets = array("I", [0])
 
 bookmarks = []
 reading_history = []
@@ -873,13 +875,16 @@ def update_reading_history():
 # ============================================================
 
 def count_book_pages():
-    # 使用与实际阅读相同的分页规则，准确统计总页数。
-    # 同时每隔32页记录一个偏移，上一页定位最多只需扫描约32页。
+    # 统计页数时同步建立紧凑页偏移索引，GP14 可直接定位上一页。
+    # 若索引增长时内存不足，则保留每32页的稀疏检查点作为后备。
     global page_checkpoints
+    global page_offsets
 
     total = 0
     pos = 0
     page_checkpoints = [0]
+    page_offsets = array("I", [0])
+    index_available = True
 
     while pos < file_size:
         rows, next_pos, more = _read_page_uncached(pos)
@@ -890,13 +895,43 @@ def count_book_pages():
         total += 1
         pos = next_pos
 
-        if total % PAGE_CHECKPOINT_INTERVAL == 0 and more:
-            page_checkpoints.append(pos)
+        if more:
+            if index_available:
+                try:
+                    page_offsets.append(pos)
+                except MemoryError:
+                    page_offsets = None
+                    index_available = False
+
+            if total % PAGE_CHECKPOINT_INTERVAL == 0:
+                page_checkpoints.append(pos)
 
         if not more:
             break
 
     return max(1, total)
+
+
+def find_page_index(target_offset):
+    # 二分查找页面偏移，返回最接近且不大于目标偏移的页索引。
+    if page_offsets is None or not page_offsets:
+        return 0
+
+    low = 0
+    high = len(page_offsets) - 1
+
+    while low <= high:
+        middle = (low + high) // 2
+        value = page_offsets[middle]
+
+        if value == target_offset:
+            return middle
+        if value < target_offset:
+            low = middle + 1
+        else:
+            high = middle - 1
+
+    return max(0, high)
 
 
 def open_book(name, offset=0, page=1):
@@ -942,7 +977,10 @@ def open_book(name, offset=0, page=1):
 
     next_offset = offset
 
-    page_number = max(1, int(page))
+    if page_offsets is not None:
+        page_number = find_page_index(offset) + 1
+    else:
+        page_number = max(1, int(page))
     pages_since_save = 0
 
     page_history = [offset]
@@ -1064,8 +1102,7 @@ def prev_page():
     global pages_since_save
 
     # 第一页是阅读边界：统一重置页码、文件偏移和历史，并重新绘制真正的第一页。
-    # 不能只修改 page_offset 而不刷新屏幕，否则会出现显示 P1、正文却不是文件开头。
-    if page_number <= 1 or page_offset <= 0:
+    if page_offset <= 0:
         page_number = 1
         page_offset = 0
         page_history = [0]
@@ -1075,41 +1112,44 @@ def prev_page():
         show_page()
         return
 
-    if history_index > 0:
+    if page_offsets is not None:
+        # 正常路径：通过紧凑页偏移索引二分定位，完全跳过向前扫描。
+        current_index = find_page_index(page_offset)
+        if current_index <= 0:
+            page_number = 1
+            page_offset = 0
+            page_history = [0]
+            history_index = 0
+            dirty = True
+            last_auto_time = time.ticks_ms()
+            show_page()
+            return
 
+        page_offset = page_offsets[current_index - 1]
+        page_number = current_index
+
+        # 重置短期历史；下一页可直接由 show_page() 生成的 next_offset 继续前进。
+        page_history = [page_offset]
+        history_index = 0
+
+    elif history_index > 0:
         history_index -= 1
-
         page_offset = page_history[history_index]
+        if page_number > 1:
+            page_number -= 1
 
     else:
-
-        # 历史用尽时扫描一次，并批量补齐检查点到当前页之间的页面历史。
+        # 极低内存导致完整索引不可用时，使用稀疏检查点扫描作为后备。
         older_offsets = find_previous_page_offsets(page_offset)
-
-        if not older_offsets or older_offsets[-1] >= page_offset:
+        if not older_offsets:
             return
-
-        combined = older_offsets + page_history
-        # 最多保留32页，保留当前页附近的连续历史路径。
-        drop_count = max(0, len(combined) - 32)
-        if drop_count:
-            combined = combined[drop_count:]
-
-        page_history = combined
-        history_index = len(older_offsets) - drop_count
-
-        if history_index <= 0:
-            return
-
-        history_index -= 1
-        page_offset = page_history[history_index]
-
-    if page_number > 1:
-        page_number -= 1
+        page_offset = older_offsets[-1]
+        page_number = max(1, page_number - 1)
+        page_history = [page_offset]
+        history_index = 0
 
     dirty = True
     pages_since_save += 1
-
     last_auto_time = time.ticks_ms()
 
     show_page()
