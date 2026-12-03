@@ -145,6 +145,7 @@ chapters = []
 speed_index = 2
 auto_mode = True
 night_mode = False
+ui_language = "en"  # "en" or "zh"
 
 state_sequence = 0
 state_slot = 0
@@ -349,6 +350,7 @@ def load_state():
     global speed_index
     global auto_mode
     global night_mode
+    global ui_language
 
     a = read_state_slot(STATE_A)
     b = read_state_slot(STATE_B)
@@ -394,6 +396,9 @@ def load_state():
         auto_mode = bool(data.get("auto", True))
 
         night_mode = bool(data.get("night", False))
+        ui_language = data.get("language", "en")
+        if ui_language not in ("en", "zh"):
+            ui_language = "en"
 
         if not isinstance(bookmarks, list):
             bookmarks = []
@@ -434,7 +439,8 @@ def save_state():
         "history": reading_history,
         "speed": speed_index,
         "auto": auto_mode,
-        "night": night_mode
+        "night": night_mode,
+        "language": ui_language
     }
     # 先经过 JSON 往返规范化数据类型（例如 tuple 会变成 list），
     # 确保写入前与重新读取后的 CRC 输入完全一致。
@@ -1165,7 +1171,7 @@ def show_message(message):
 # 24. 菜单项目
 # ============================================================
 
-MENU_ITEMS = [
+MENU_ITEMS_EN = [
     "CONTINUE",
     "SELECT BOOK",
     "AUTO ON/OFF",
@@ -1177,19 +1183,37 @@ MENU_ITEMS = [
     "BOOKMARK LIST",
     "READ HISTORY",
     "CHAPTER LIST",
+    "LANGUAGE",
     "SAVE AND EXIT"
 ]
 
+MENU_ITEMS_ZH = [
+    "继续阅读",
+    "选择书籍",
+    "自动翻页",
+    "翻页速度",
+    "夜间模式",
+    "跳转页码",
+    "保存书签",
+    "读取书签",
+    "书签列表",
+    "阅读历史",
+    "章节列表",
+    "语言设置",
+    "保存并退出"
+]
 
-# ============================================================
-# 25. 菜单显示
-# ============================================================
 
 def show_menu():
 
     clear_screen()
 
-    draw_text("READER MENU", 0, 0)
+    if ui_language == "zh":
+        draw_body("阅读菜单", 0, 0)
+        items = MENU_ITEMS_ZH
+    else:
+        draw_text("READER MENU", 0, 0)
+        items = MENU_ITEMS_EN
 
     start = (menu_index // 4) * 4
 
@@ -1197,24 +1221,40 @@ def show_menu():
 
         index = start + i
 
-        if index >= len(MENU_ITEMS):
+        if index >= len(items):
             break
 
-        label = MENU_ITEMS[index]
+        label = items[index]
 
         if index == 2:
-            label = "AUTO " + ("ON" if auto_mode else "OFF")
+            if ui_language == "zh":
+                label = "自动翻页 " + ("开" if auto_mode else "关")
+            else:
+                label = "AUTO " + ("ON" if auto_mode else "OFF")
 
         elif index == 3:
-            label = "SPEED %d SEC" % SPEEDS[speed_index]
+            if ui_language == "zh":
+                label = "速度 %d秒" % SPEEDS[speed_index]
+            else:
+                label = "SPEED %d SEC" % SPEEDS[speed_index]
 
         elif index == 4:
-            label = "NIGHT " + ("ON" if night_mode else "OFF")
+            if ui_language == "zh":
+                label = "夜间模式 " + ("开" if night_mode else "关")
+            else:
+                label = "NIGHT " + ("ON" if night_mode else "OFF")
+
+        elif index == 11:
+            if ui_language == "zh":
+                label = "语言：简体中文"
+            else:
+                label = "LANG: ENGLISH"
 
         prefix = "> " if index == menu_index else "  "
 
-        draw_text(
-            prefix + label[:14],
+        # 使用 FusionPixel 字库绘制，以支持简体中文。
+        draw_body(
+            prefix + label,
             0,
             14 + i * 12
         )
@@ -1237,6 +1277,7 @@ def menu_select():
     global bookmark_index
     global history_index_ui
     global chapter_index
+    global ui_language
 
     if menu_index == 0:
 
@@ -1322,6 +1363,12 @@ def menu_select():
         show_chapters()
 
     elif menu_index == 11:
+
+        ui_language = "zh" if ui_language == "en" else "en"
+        save_state()
+        show_menu()
+
+    elif menu_index == 12:
 
         save_state()
 
