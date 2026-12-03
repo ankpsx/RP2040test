@@ -2279,42 +2279,72 @@ def enter_deep_sleep():
         last_activity_time = time.ticks_ms()
         return
 
-    # 只允许在按键均已松开时进入休眠，避免错过唤醒边沿
+    # 按键必须先全部松开，避免把已经按下的按键当作新的唤醒边沿。
     while btn_prev.value() == 0 or btn_next.value() == 0:
         time.sleep_ms(20)
 
-    # SH1106 关闭显示，减少屏幕耗电；RAM 中的帧缓冲仍保留
+    # RP2040 IO_BANK0：
+    # DORMANT_WAKE_INTE1 = 0x40014164
+    # DORMANT_WAKE_INTS1 = 0x40014184（只读唤醒状态）
+    # INTR1 = 0x400140F4（原始 GPIO 边沿事件，写 1 清除）
+    # GP14 EDGE_LOW = bit 26，GP15 EDGE_LOW = bit 30。
+    wake_reg = 0x40014164
+    wake_status_reg = 0x40014184
+    raw_intr_reg = 0x400140F4
+    wake_mask = (1 << 26) | (1 << 30)
+    old_wake = 0
+    wake_status = 0
+    sleep_entered = False
+
+    # 先关闭 OLED；如果后续休眠失败，下面仍会负责恢复显示。
     try:
         oled.sleep(True)
     except Exception as e:
         print("OLED sleep error:", e)
 
-    # RP2040 IO_BANK0 DORMANT_WAKE_INTE1:
-    # GP14 EDGE_LOW = bit 26，GP15 EDGE_LOW = bit 30。
-    # 两个按键均为 GPIO 内部上拉、按下接地。
-    wake_reg = 0x40014164
-    wake_mask = (1 << 26) | (1 << 30)
-    old_wake = 0
-
     try:
         old_wake = machine.mem32[wake_reg]
+
+        # 清除之前残留的 GP14/GP15 边沿事件（INTR1 为写 1 清除）。
+        machine.mem32[raw_intr_reg] = wake_mask
+
+        # 只开启本阅读器使用的两个低电平边沿唤醒源。
         machine.mem32[wake_reg] = old_wake | wake_mask
 
-        print("Entering dormant sleep; press GP14 or GP15 to wake.")
-        # RP2 MicroPython 无参数 lightsleep() 进入 dormant；
-        # 配置的 GPIO dormant IRQ 触发后从此处继续执行。
-        machine.lightsleep()
+        # 给 GPIO 输入和寄存器配置一点稳定时间，并再次确认按键已释放。
+        time.sleep_ms(20)
+        if btn_prev.value() == 0 or btn_next.value() == 0:
+            print("Sleep cancelled: button is still pressed.")
+        else:
+            # 再清一次配置期间可能产生的旧边沿，确保进入 dormant 前没有待处理事件。
+            machine.mem32[raw_intr_reg] = wake_mask
+            print("Entering dormant sleep; press GP14 or GP15 to wake.")
+            machine.lightsleep()
+            sleep_entered = True
+
+            # 在清除事件和关闭唤醒源之前读取实际唤醒原因。
+            wake_status = machine.mem32[wake_status_reg] & wake_mask
+            print("Dormant sleep returned; wake status:", hex(wake_status))
+            print("Button levels after wake:", btn_prev.value(), btn_next.value())
 
     except Exception as e:
         print("Deep sleep error:", e)
 
     finally:
+        # 清除本次唤醒留下的 GPIO 边沿，再恢复进入休眠前的使能设置。
+        try:
+            machine.mem32[raw_intr_reg] = wake_mask
+        except Exception:
+            pass
         try:
             machine.mem32[wake_reg] = old_wake
         except Exception:
             pass
 
-    # 唤醒键只负责唤醒，不把这次按下误当成翻页指令
+    if not sleep_entered:
+        print("Dormant sleep was not entered; display restored.")
+
+    # 唤醒键只负责唤醒，不把这次按下误当成翻页指令。
     while btn_prev.value() == 0 or btn_next.value() == 0:
         time.sleep_ms(20)
 
