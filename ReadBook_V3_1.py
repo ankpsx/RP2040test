@@ -212,6 +212,42 @@ def draw_text(text, x, y):
     oled.text(str(text), x, y, fg_color())
 
 
+# 右下角页码使用 3x5 点阵小字，避免占用正文空间
+PAGE_FONT = {
+    "P": ("110", "101", "110", "100", "100"),
+    "0": ("111", "101", "101", "101", "111"),
+    "1": ("010", "110", "010", "010", "111"),
+    "2": ("110", "001", "010", "100", "111"),
+    "3": ("110", "001", "010", "001", "110"),
+    "4": ("101", "101", "111", "001", "001"),
+    "5": ("111", "100", "110", "001", "110"),
+    "6": ("011", "100", "110", "101", "010"),
+    "7": ("111", "001", "010", "010", "010"),
+    "8": ("010", "101", "010", "101", "010"),
+    "9": ("010", "101", "011", "001", "110"),
+    "/": ("001", "001", "010", "100", "100"),
+}
+
+
+def draw_page_label(text):
+    # 每个字符宽3像素，字符间隔1像素，高5像素
+    char_step = 4
+    x = SCREEN_WIDTH - len(text) * char_step
+    if x < 0:
+        x = 0
+    y = 58
+    color = fg_color()
+
+    for ch in text:
+        pattern = PAGE_FONT.get(ch)
+        if pattern:
+            for row in range(5):
+                for col in range(3):
+                    if pattern[row][col] == "1":
+                        oled.pixel(x + col, y + row, color)
+        x += char_step
+
+
 def draw_body(text, x, y):
     if font is None:
         draw_text(text[:16], x, y)
@@ -693,10 +729,7 @@ def show_page():
 
     # 页码 / 总页数放在右下角，不再绘制底部进度条
     page_label = "P%d/%d" % (page_number, total_pages)
-    page_x = SCREEN_WIDTH - len(page_label) * 8
-    if page_x < 0:
-        page_x = 0
-    draw_text(page_label, page_x, 56)
+    draw_page_label(page_label)
 
     oled.show()
 
