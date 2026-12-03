@@ -414,7 +414,22 @@ The current code now:
 - Resets the inactivity timer when indexing completes, so an already-expired timeout cannot immediately put the reader into standby on the same completion cycle.
 - Retains the existing automatic-standby setting and button behavior after indexing completes. This does not change manual button actions or the USB-compatible standby implementation.
 
-**Hardware status:** fix committed, pending Pico verification. Confirm that indexing completes without automatic standby even when the configured timeout is shorter than the usual scan duration, then confirm normal automatic standby still occurs after the full configured idle period following index completion.
+**Hardware status:** the user subsequently ran the updated build on the Pico. It started normally and completed the reference book index at 858 pages / 858 entries without a startup or index error. Latest reported run:
+
+| Diagnostic metric | Standby-fix Pico run |
+|---|---:|
+| Background indexing wall time | 112,769.6ms |
+| Pages / index entries | 858 / 858 |
+| Slices | 4,651 |
+| Configured slice budget | 4.0ms |
+| Average / maximum slice | 3.95ms / 17.02ms |
+| Parser cumulative time | 16,543.1ms |
+| Average / maximum page parse | 19.28ms / 36.61ms |
+| Index writes | 40.5ms |
+| Other active work | 1,802.3ms |
+| Active / estimated wait time | 18,386.0ms / 94,383.5ms |
+
+This confirms startup and full index completion on the updated code. The log contains no standby-entry message before index completion; however, the configured timeout used in this run was not stated, so the specific test condition (timeout shorter than the scan duration) is not yet conclusively documented. Also confirm that normal automatic standby still occurs after the full configured idle period following index completion.
 
 ## 14. Relevant GitHub links
 
