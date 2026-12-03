@@ -1,12 +1,12 @@
 # RP2040 FusionPixel TXT Reader V3.1 — README
 
-> 本目录是可直接部署到 Raspberry Pi Pico RP2040 的 MicroPython 运行文件包，同时记录程序功能、硬件接线、状态保存和实机验收情况。
-> 复制本目录内的四个运行文件到 Pico 根目录即可；Pico 会自动执行根目录的 `main.py`。
-> Source of truth: 本目录中的 `main.py`、`sh1106.py`、`ufont.py` 与 `FusionPixel_12.bmf`。如文档与代码不一致，以代码为准并更新本文档。
+> 仓库根目录是可直接部署到 Raspberry Pi Pico RP2040 的 MicroPython 运行文件包，同时记录程序功能、硬件接线、状态保存和实机验收情况。
+> 复制仓库根目录内的四个运行文件到 Pico 根目录即可；Pico 会自动执行根目录的 `main.py`。
+> Source of truth: 仓库根目录中的 `main.py`、`sh1106.py`、`ufont.py` 与 `FusionPixel_12.bmf`。如文档与代码不一致，以代码为准并更新本文档。
 
 ## 0. Pico 部署与自动启动
 
-本目录就是复制到 Pico 的运行包。请将以下四个文件直接复制到 Pico 的根目录，不要把整个 `main` 文件夹嵌套复制：
+仓库根目录就是复制到 Pico 的运行包。请将以下四个文件直接复制到 Pico 的根目录，不要把整个 `main` 文件夹嵌套复制：
 
 ```text
 Pico/
@@ -25,7 +25,7 @@ Pico/
 - UTF-8 编码的 `.txt` 小说也放在 Pico 根目录，阅读器会自动扫描。
 - `reader_a.json`、`reader_b.json` 保存阅读进度、书签、历史和设置。更新程序时不要删除这两个文件。
 - `tools/` 中的 BDF 字体源文件和转换脚本仅用于开发，不需要复制到 Pico。
-- 本目录中的 `README.md` 是说明文档，不需要复制到 Pico。
+- 仓库根目录中的 `README.md` 是说明文档，不需要复制到 Pico。
 
 ## 1. Project overview
 
@@ -272,9 +272,9 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 
 ## 10. Relevant GitHub source links
 
-- Main program: https://github.com/ankpsx/RP2040test/blob/main/main/main.py
-- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main/main/main.py
-- This document: https://github.com/ankpsx/RP2040test/blob/main/main/README.md
+- Main program: https://github.com/ankpsx/RP2040test/blob/main.py
+- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main.py
+- This document: https://github.com/ankpsx/RP2040test/blob/main/README.md
 
 
 ## 2026-12-04 USB CDC 自动休眠验收更新
@@ -327,6 +327,6 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 | `sh1106.py` | SH1106 OLED 驱动 | 是 |
 | `ufont.py` | BMF 字体渲染器 | 是 |
 | `FusionPixel_12.bmf` | Fusion Pixel 12px 字库 | 是 |
-| `README.md` | 本目录说明文档 | 否 |
+| `README.md` | 仓库根目录说明文档 | 否 |
 
-仓库根目录保留的旧开发入口文件不属于本部署包。日常部署请以本目录的四个运行文件为准。
+仓库根目录保留的旧开发入口文件不属于本部署包。日常部署请以仓库根目录的四个运行文件为准。
