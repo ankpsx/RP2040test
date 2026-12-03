@@ -240,13 +240,13 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | Paragraph indentation, automatic wrapping, page layout | PASS for the tested TXT |
 | GP14 previous-page and GP15 next-page navigation | PASS |
 | Fast repeated forward/backward navigation and page-number consistency | PASS |
-| Previous-page navigation with completed persistent index | Pending retest after restoring missing binary-search helper |
+| Previous-page navigation with completed persistent index | PASS — GP14 previous-page and GP15 next-page both physically retested after restoring `find_page_index()`; user confirmed both directions work |
 | First-page boundary protection | PASS |
 | Reading-position restoration | PASS |
 | OLED-off polling standby and GP14/GP15 wake behavior | PASS |
 | Thonny USB CDC/REPL recovery after Ctrl+C | PASS |
 | Background indexing: immediate display, navigation during indexing, final page count and full-index navigation | PASS |
-| Persistent page-offset cache (first build and second-open reuse) | PASS — first build saved 858 offsets; second open loaded cache without starting background scan |
+| Persistent page-offset cache (first build and second-open reuse) | PASS — first build saved 858 offsets; after editing the TXT, the rebuilt 857-page cache was loaded after reboot without starting a background scan |
 | Persistent cache invalidation after TXT size changes | PASS — edited test book rebuilt from 858 to 857 pages |
 | Same-name/same-size content replacement, malformed-cache rebuild, interrupted-write recovery | Not yet verified |
 | Different line-ending formats (LF/CRLF/CR) | Not fully tested |
@@ -255,7 +255,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | State-file recovery under unexpected power interruption | Not freshly verified |
 | Actual standby current measurement | Not measured |
 
-The PASS results above describe the user's reported physical-device outcomes. They do not imply that unlisted edge cases have been tested.
+The PASS results above describe the user's reported physical-device outcomes. The 2026-12-04 regression retest confirms GP14 previous-page and GP15 next-page navigation with the completed persistent index loaded from cache. They do not imply that unlisted edge cases have been tested.
 
 ## 9. Development and update rules for AI assistants
 
