@@ -167,7 +167,6 @@ class BMFont:
         """通过显示屏显示文字（低内存版本）"""
         font_size = font_size or self.font_size
         initial_x = x
-        rendered_count = 0
 
         # 清屏
         try:
@@ -236,17 +235,8 @@ class BMFont:
             else:
                 x += font_size
 
-            rendered_count += 1
-
-            # 定期回收临时字形对象，降低长时间连续显示时的内存压力
-            if rendered_count >= 8:
-                gc.collect()
-                rendered_count = 0
-
         if show:
             display.show()
-
-        gc.collect()
 
     def char(self, char, color=1, font_size=None, reverse=False):
         """ 获取字体字节数据
