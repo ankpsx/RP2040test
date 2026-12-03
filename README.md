@@ -220,7 +220,7 @@ The main source is organized approximately as follows:
 
 ## 8. Known limitations
 
-- A first-time full-book index still takes time on large TXT files. The persistent page-offset cache has passed physical verification for first-build save, second-open reuse, and invalidation when the TXT file size changes. Same-name/same-size content replacement and interrupted-write recovery remain unverified.
+- A first-time full-book index still takes time on large TXT files. The persistent page-offset cache uses format version 2 and stores a CRC32 fingerprint of the complete TXT content. On each book open, the file is streamed in 512-byte blocks to validate content before a cache hit is accepted; this detects same-name/same-size edits even when modification time is unavailable. The added checksum time and same-size content-change invalidation still require physical verification. Interrupted-write recovery remains unverified.
 - The total page count is temporarily shown as unknown while background indexing is in progress.
 - LF, CRLF, and CR line-ending combinations have not all been independently verified.
 - The current payload-based CRC state format and A/B state-file recovery should continue to be monitored; do not delete `reader_a.json` or `reader_b.json`.
@@ -229,6 +229,15 @@ The main source is organized approximately as follows:
 - The font fallback uses the OLED built-in text renderer and cannot correctly display Chinese.
 - Page-cache and free-RAM thresholds are approximate; unusually large books and long sessions still require practical monitoring.
 - Actual board-level standby current has not been measured. OLED display-off does not disconnect OLED VCC or the Pico regulator.
+
+## 8.1.1 Persistent cache content-validation update (2026-12-04)
+
+- Cache format version increased from 1 to 2; old cache files are intentionally treated as invalid and rebuilt once.
+- Added a streaming CRC32 pass over the complete TXT file using 512-byte reads. RAM use stays bounded; no full-book buffer is allocated.
+- The cache header now stores the source-content CRC32. A cache hit requires matching filename, file size, modification time where available, full-content CRC32, cache CRC32, and valid page offsets.
+- If content checksum calculation fails, cache reuse and cache saving are disabled for that open; normal background page indexing still proceeds.
+- This change does not alter the page parser, page-offset generation, 4ms background work budget, button handling, standby behavior, or reader state files.
+- Code is committed; physical tests for same-name/same-size content edits, cache hit reuse, and checksum timing are pending.
 
 ## 8.1 Hardware acceptance summary
 
@@ -248,7 +257,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | Background indexing: immediate display, navigation during indexing, final page count and full-index navigation | PASS |
 | Persistent page-offset cache (first build and second-open reuse) | PASS — first build saved 858 offsets; after editing the TXT, the rebuilt 857-page cache was loaded after reboot without starting a background scan |
 | Persistent cache invalidation after TXT size changes | PASS — edited test book rebuilt from 858 to 857 pages |
-| Same-name/same-size content replacement, malformed-cache rebuild, interrupted-write recovery | Not yet verified |
+| Same-name/same-size content replacement with cache format v2 full-file CRC32, malformed-cache rebuild, interrupted-write recovery | Pending physical verification of cache format v2 |
 | Different line-ending formats (LF/CRLF/CR) | Not fully tested |
 | Switching books while an earlier background index is still running | Not yet verified |
 | Full-index allocation failure / sparse-index fallback | Not yet verified |
