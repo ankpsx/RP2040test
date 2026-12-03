@@ -1154,13 +1154,26 @@ def open_history():
 # 23. 提示界面
 # ============================================================
 
+MESSAGE_ZH = {
+    "NO TXT FILE": "没有TXT文件",
+    "BOOKMARK SAVED": "书签已保存",
+    "NO BOOKMARK": "没有书签",
+    "BOOK NOT FOUND": "找不到书籍",
+    "NO HISTORY": "没有阅读历史",
+}
+
+
 def show_message(message):
 
     clear_screen()
 
-    draw_text("TXT READER V3.1", 0, 0)
-
-    draw_text(message[:16], 0, 26)
+    if ui_language == "zh":
+        draw_body("TXT阅读器 V3.1", 0, 0)
+        message = MESSAGE_ZH.get(message, message)
+        draw_body(message, 0, 26)
+    else:
+        draw_text("TXT READER V3.1", 0, 0)
+        draw_text(message[:16], 0, 26)
 
     oled.show()
 
@@ -1434,16 +1447,22 @@ def show_files():
 
     clear_screen()
 
-    draw_text("SELECT TXT", 0, 0)
+    if ui_language == "zh":
+        draw_body("选择TXT书籍", 0, 0)
+    else:
+        draw_text("SELECT TXT", 0, 0)
 
     if not file_list:
 
-        draw_text("NO TXT FILE", 0, 24)
+        if ui_language == "zh":
+            draw_body("没有TXT文件", 0, 24)
+        else:
+            draw_text("NO TXT FILE", 0, 24)
 
     else:
 
-        draw_text(
-            file_list[file_index][:16],
+        draw_body(
+            file_list[file_index],
             0,
             20
         )
@@ -1454,7 +1473,10 @@ def show_files():
             42
         )
 
-    draw_text("BOTH=OPEN", 0, 56)
+    if ui_language == "zh":
+        draw_body("双键：打开", 0, 56)
+    else:
+        draw_text("BOTH=OPEN", 0, 56)
 
     oled.show()
 
@@ -1502,27 +1524,40 @@ def show_bookmarks():
 
     clear_screen()
 
-    draw_text("BOOKMARKS", 0, 0)
+    if ui_language == "zh":
+        draw_body("书签列表", 0, 0)
+    else:
+        draw_text("BOOKMARKS", 0, 0)
 
     if not bookmarks:
 
-        draw_text("NO BOOKMARK", 0, 24)
+        if ui_language == "zh":
+            draw_body("没有书签", 0, 24)
+        else:
+            draw_text("NO BOOKMARK", 0, 24)
 
     else:
 
         item = bookmarks[bookmark_index % len(bookmarks)]
 
-        draw_text(
-            item.get("file", "")[:16],
+        draw_body(
+            item.get("file", ""),
             0,
             20
         )
 
-        draw_text(
-            "PAGE %d" % int(item.get("page", 1)),
-            0,
-            40
-        )
+        if ui_language == "zh":
+            draw_body(
+                "第%d页" % int(item.get("page", 1)),
+                0,
+                40
+            )
+        else:
+            draw_text(
+                "PAGE %d" % int(item.get("page", 1)),
+                0,
+                40
+            )
 
     oled.show()
 
@@ -1555,11 +1590,17 @@ def show_history():
 
     clear_screen()
 
-    draw_text("READ HISTORY", 0, 0)
+    if ui_language == "zh":
+        draw_body("阅读历史", 0, 0)
+    else:
+        draw_text("READ HISTORY", 0, 0)
 
     if not reading_history:
 
-        draw_text("NO HISTORY", 0, 24)
+        if ui_language == "zh":
+            draw_body("没有阅读历史", 0, 24)
+        else:
+            draw_text("NO HISTORY", 0, 24)
 
     else:
 
@@ -1567,17 +1608,24 @@ def show_history():
             history_index_ui % len(reading_history)
         ]
 
-        draw_text(
-            item.get("file", "")[:16],
+        draw_body(
+            item.get("file", ""),
             0,
             20
         )
 
-        draw_text(
-            "OFFSET %d" % int(item.get("offset", 0)),
-            0,
-            40
-        )
+        if ui_language == "zh":
+            draw_body(
+                "页码：%d" % int(item.get("page", 1)),
+                0,
+                40
+            )
+        else:
+            draw_text(
+                "PAGE %d" % int(item.get("page", 1)),
+                0,
+                40
+            )
 
     oled.show()
 
@@ -1614,18 +1662,24 @@ def show_chapters():
 
     clear_screen()
 
-    draw_text("CHAPTERS", 0, 0)
+    if ui_language == "zh":
+        draw_body("章节列表", 0, 0)
+    else:
+        draw_text("CHAPTERS", 0, 0)
 
     if not chapters:
 
-        draw_text("NO CHAPTER", 0, 24)
+        if ui_language == "zh":
+            draw_body("没有章节", 0, 24)
+        else:
+            draw_text("NO CHAPTER", 0, 24)
 
     else:
 
         item = chapters[chapter_index % len(chapters)]
 
-        draw_text(
-            item["title"][:16],
+        draw_body(
+            item["title"],
             0,
             24
         )
@@ -1680,15 +1734,22 @@ def show_goto():
 
     clear_screen()
 
-    draw_text("GO TO PAGE", 0, 0)
-
-    draw_text(
-        "PAGE %d" % goto_page,
-        0,
-        24
-    )
-
-    draw_text("14 -  15 +", 0, 44)
+    if ui_language == "zh":
+        draw_body("跳转页码", 0, 0)
+        draw_body(
+            "当前：第%d页" % goto_page,
+            0,
+            24
+        )
+        draw_body("上一页 - 下一页 +", 0, 44)
+    else:
+        draw_text("GO TO PAGE", 0, 0)
+        draw_text(
+            "PAGE %d" % goto_page,
+            0,
+            24
+        )
+        draw_text("14 -  15 +", 0, 44)
 
     oled.show()
 
