@@ -2296,7 +2296,10 @@ def enter_usb_compatible_sleep():
     while btn_prev.value() == 1 and btn_next.value() == 1:
         time.sleep_ms(20)
 
-    # 唤醒键只负责唤醒，不把这次按下误当成翻页指令。
+    # 记录唤醒时按下的是哪个键；松开后将这次按键作为正常操作执行。
+    wake_prev = btn_prev.value() == 0
+    wake_next = btn_next.value() == 0
+
     while btn_prev.value() == 0 or btn_next.value() == 0:
         time.sleep_ms(20)
 
@@ -2326,6 +2329,14 @@ def enter_usb_compatible_sleep():
         print("Display resume error:", e)
         oled.sleep(False)
         show_page()
+
+    # 唤醒按键同时执行对应操作：单键翻页/移动，双键执行组合短按。
+    if wake_prev and wake_next:
+        combo_short()
+    elif wake_prev:
+        handle_prev()
+    elif wake_next:
+        handle_next()
 
 
 # ============================================================
