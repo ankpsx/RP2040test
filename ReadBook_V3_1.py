@@ -2309,13 +2309,14 @@ def enter_usb_compatible_sleep():
 
         print("Entering USB-compatible sleep; press GP14 or GP15 to wake.")
 
-        # RP2 MicroPython 在 lightsleep(timeout) 且 USB 已枚举时保留 USB 时钟。
-        # 1 秒定时唤醒一次；GP14/GP15 的下降沿中断可以提前结束休眠。
+        # machine.idle() 只让 CPU 等待中断，不关闭 USB/外设时钟。
+        # USB CDC 中断可正常处理；GP14/GP15 下降沿中断可立即结束等待。
+        # 相比 lightsleep，这种方式省电幅度较小，但优先保证 USB 通信稳定。
         while not sleep_wake_requested:
             if btn_prev.value() == 0 or btn_next.value() == 0:
                 sleep_wake_requested = True
                 break
-            machine.lightsleep(1000)
+            machine.idle()
 
         sleep_entered = True
 
