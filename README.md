@@ -405,6 +405,17 @@ The 4ms budget is a target, not a strict upper bound: an indivisible UTF-8 decod
 
 **Acceptance status: partially verified; not yet PASS.** Startup recovery, opening the TXT, and completion at 858 pages / 858 index entries are confirmed by this run. Still require user confirmation of GP14/GP15 responsiveness during indexing, forward/backward navigation after indexing, P1 boundary protection, page contents/page-number consistency, Chinese punctuation, paragraph indentation, and blank-line behavior. Do not claim full Phase 2 acceptance until these checks are physically confirmed.
 
+### Automatic-standby interaction fix (2026-12-04)
+
+The user reported that automatic standby could occur before background indexing had finished. The previous main-loop sleep condition checked only the configured inactivity timeout and button state; it did not exclude an active index scan. This could interrupt indexing whenever the user's configured timeout was shorter than the scan duration.
+
+The current code now:
+- Suppresses automatic standby while `index_scan_active` is true.
+- Resets the inactivity timer when indexing completes, so an already-expired timeout cannot immediately put the reader into standby on the same completion cycle.
+- Retains the existing automatic-standby setting and button behavior after indexing completes. This does not change manual button actions or the USB-compatible standby implementation.
+
+**Hardware status:** fix committed, pending Pico verification. Confirm that indexing completes without automatic standby even when the configured timeout is shorter than the usual scan duration, then confirm normal automatic standby still occurs after the full configured idle period following index completion.
+
 ## 14. Relevant GitHub links
 
 
