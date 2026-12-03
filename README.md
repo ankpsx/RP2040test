@@ -289,7 +289,7 @@ Measurements from the user's Raspberry Pi Pico RP2040 using the same 91,644-byte
 | First page rendering | 275.5ms |
 | `open_book` total | 291.8ms |
 | `program_to_reader` | 458.7ms |
-| Background full indexing | Latest: 29,814.7ms with button use; earlier no-interaction reference: 116,684ms |
+| Background full indexing | 29,814.7ms, no button input, index-only parser |
 | Final page count | 858 |
 | Page-offset index entries | 858 |
 
