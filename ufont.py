@@ -84,6 +84,17 @@ class BMFont:
         self._glyph_cache_order = []
         self._glyph_cache_limit = 64
 
+        # Reuse one monochrome glyph buffer/framebuffer for the common 1:1 path.
+        # display.blit() consumes the source immediately, so the same buffer can
+        # be overwritten for the next character without retaining per-glyph objects.
+        self._render_buffer = bytearray(self.bitmap_size)
+        self._render_fb = framebuf.FrameBuffer(
+            self._render_buffer,
+            self.font_size,
+            self.font_size,
+            framebuf.MONO_HLSB
+        )
+
     @timeit
     def _to_bit_list(self, byte_data, font_size, *, _height=None, _width=None):
         """将字节数据转换为点阵数据
@@ -183,9 +194,16 @@ class BMFont:
     @timeit
     def text(self, display, string, x, y, color=1, *, font_size=None, reverse=False, clear=False, show=False,
              half_char=True, auto_wrap=False, **kwargs):
-        """通过显示屏显示文字（低内存版本）"""
+        """通过显示屏显示文字（复用点阵缓冲区的低内存版本）"""
         font_size = font_size or self.font_size
         initial_x = x
+        fast_mono = color <= 1 and font_size == self.font_size
+
+        # 常用的原始字号单色路径复用同一个缓冲区和 FrameBuffer，
+        # 避免每个字符都创建 bytearray 与 FrameBuffer 对象。
+        if fast_mono:
+            glyph_buffer = self._render_buffer
+            glyph_fb = self._render_fb
 
         # 清屏
         try:
@@ -221,32 +239,40 @@ class BMFont:
             if x >= display.width or y >= display.height:
                 continue
 
-            # 直接使用 bytearray，避免先转 list 再转 bytearray 的双重内存分配
-            bitmap = bytearray(self.get_bitmap(ch))
+            bitmap_data = self.get_bitmap(ch)
 
-            if reverse:
-                for i in range(len(bitmap)):
-                    bitmap[i] = (~bitmap[i]) & 0xff
-
-            # 缩放或彩色显示时，沿用原来的转换逻辑
-            if color > 1 or font_size != self.font_size:
-                bit_data = self._to_bit_list(bitmap, font_size)
-                if color > 1:
-                    render_data = bytearray(self._color_render(bit_data, color))
-                    fb = framebuf.FrameBuffer(
-                        render_data, font_size, font_size, framebuf.RGB565
-                    )
-                else:
-                    render_data = bytearray(self._bit_list_to_byte_data(bit_data))
-                    fb = framebuf.FrameBuffer(
-                        render_data, font_size, font_size, framebuf.MONO_HLSB
-                    )
+            if fast_mono:
+                # 完整覆盖缓冲区，确保上一个字符或 reverse 状态不残留。
+                glyph_buffer[:] = bitmap_data
+                if reverse:
+                    for i in range(len(glyph_buffer)):
+                        glyph_buffer[i] = (~glyph_buffer[i]) & 0xff
+                display.blit(glyph_fb, x, y)
             else:
-                fb = framebuf.FrameBuffer(
-                    bitmap, font_size, font_size, framebuf.MONO_HLSB
-                )
+                # 缩放或彩色路径保持原有处理方式，避免改变既有显示行为。
+                bitmap = bytearray(bitmap_data)
+                if reverse:
+                    for i in range(len(bitmap)):
+                        bitmap[i] = (~bitmap[i]) & 0xff
 
-            display.blit(fb, x, y)
+                if color > 1 or font_size != self.font_size:
+                    bit_data = self._to_bit_list(bitmap, font_size)
+                    if color > 1:
+                        render_data = bytearray(self._color_render(bit_data, color))
+                        fb = framebuf.FrameBuffer(
+                            render_data, font_size, font_size, framebuf.RGB565
+                        )
+                    else:
+                        render_data = bytearray(self._bit_list_to_byte_data(bit_data))
+                        fb = framebuf.FrameBuffer(
+                            render_data, font_size, font_size, framebuf.MONO_HLSB
+                        )
+                else:
+                    fb = framebuf.FrameBuffer(
+                        bitmap, font_size, font_size, framebuf.MONO_HLSB
+                    )
+
+                display.blit(fb, x, y)
 
             # 英文字符半格显示
             if ord(ch) < 128 and half_char:
