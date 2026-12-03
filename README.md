@@ -394,3 +394,8 @@ The background index parser is now a resumable generator. It preserves the index
 - Main program: https://github.com/ankpsx/RP2040test/blob/main/main.py
 - Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main/main.py
 - This README: https://github.com/ankpsx/RP2040test/blob/main/README.md
+
+
+### Phase 2 hotfix (2026-12-04)
+
+The first Phase 2 commit had a startup regression: the replacement range accidentally removed the existing `open_book()` definition. It also emitted incorrectly escaped newline/carriage-return literals in the generator. Both issues are corrected in the follow-up commit: `open_book()` is restored from the last known-good version, and the generator now compares actual LF/CR characters. The first Phase 2 build must not be used; use the hotfix version. Re-run the physical acceptance checklist from a soft reboot and report any startup or indexing error before treating the time-slice behavior as validated.
