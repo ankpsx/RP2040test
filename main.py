@@ -1059,10 +1059,16 @@ def prev_page():
     global last_auto_time
     global pages_since_save
 
-    # 第一页是阅读边界：页码或文件偏移到达起点时禁止继续向前翻。
+    # 第一页是阅读边界：统一重置页码、文件偏移和历史，并重新绘制真正的第一页。
+    # 不能只修改 page_offset 而不刷新屏幕，否则会出现显示 P1、正文却不是文件开头。
     if page_number <= 1 or page_offset <= 0:
         page_number = 1
         page_offset = 0
+        page_history = [0]
+        history_index = 0
+        dirty = True
+        last_auto_time = time.ticks_ms()
+        show_page()
         return
 
     if history_index > 0:
