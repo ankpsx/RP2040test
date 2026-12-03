@@ -573,12 +573,21 @@ def _read_page_uncached(offset):
 
         f = open(current_file, "rb")
 
+        # 判断当前页起点是否为段落开头；上一页若在自动换行处结束，则不缩进
+        if offset > 0:
+            f.seek(offset - 1)
+            indent_next = f.read(1) in (b"\n", b"\r")
+        else:
+            indent_next = True
+
         f.seek(offset)
 
         while len(rows) < PAGE_LINES:
 
             line = ""
-            width = 0
+            indent_width = 24 if indent_next else 0
+            width = indent_width
+            indent_next = False
 
             got_char = False
 
@@ -595,11 +604,13 @@ def _read_page_uncached(offset):
                     eof = True
                     break
 
-                # 换行
+                # 换行：下一条物理文本行视为新段落
                 if ch == "\n":
+                    indent_next = True
                     break
 
                 if ch == "\r":
+                    indent_next = True
 
                     pos = f.tell()
 
@@ -644,9 +655,9 @@ def _read_page_uncached(offset):
             if eof and not got_char:
                 break
 
-            # 跳过空行和仅包含空白字符的行，不占用屏幕正文行数
+            # 跳过空行；段落首行缩进 24px（3 个半角空格），自动续行不缩进
             if line.strip():
-                rows.append(line)
+                rows.append(("   " if indent_width else "") + line)
 
             if eof:
                 break
