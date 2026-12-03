@@ -981,6 +981,85 @@ def count_book_pages():
 
     return max(1, total)
 
+def open_book(name, offset=0, page=1):
+
+    global current_file
+    global file_size
+    global total_pages
+    global page_offset
+    global next_offset
+    global page_number
+    global page_history
+    global page_cache
+    global chapters
+    global history_index
+    global has_more
+    global screen_mode
+    global dirty
+    global last_auto_time
+
+    global pages_since_save
+
+    if name != current_file:
+        clear_page_cache()
+        chapters = []
+
+    open_book_start_us = time.ticks_us()
+    stat_start_us = time.ticks_us()
+    size = file_size_of(name)
+    stat_us = time.ticks_diff(time.ticks_us(), stat_start_us)
+
+    if size <= 0:
+
+        show_message("EMPTY OR MISSING")
+        return False
+
+    current_file = name
+
+    file_size = size
+    clear_page_cache()
+
+    restore_start_us = time.ticks_us()
+    if offset < 0 or offset >= size:
+        offset = 0
+
+    page_offset = offset
+
+    next_offset = offset
+
+    page_number = max(1, int(page))
+    pages_since_save = 0
+
+    page_history = [offset]
+
+    history_index = 0
+
+    has_more = True
+
+    start_page_index_scan(offset, page_number)
+
+    screen_mode = "reader"
+
+    dirty = True
+
+    last_auto_time = time.ticks_ms()
+
+    render_start_us = time.ticks_us()
+    show_page()
+    render_us = time.ticks_diff(time.ticks_us(), render_start_us)
+
+    update_reading_history()
+
+    print("[TIMING] open_book: stat=%.1fms restore_and_scan_start=%.1fms first_page=%.1fms total=%.1fms" % (
+        stat_us / 1000,
+        time.ticks_diff(render_start_us, restore_start_us) / 1000,
+        render_us / 1000,
+        time.ticks_diff(time.ticks_us(), open_book_start_us) / 1000
+    ))
+
+    return True
+
+
 def _iter_index_page_boundary(offset):
     # 可暂停的索引专用分页解析器。
     # 每处理一个 UTF-8 字符就 yield，让主循环按时间预算分段调度。
@@ -990,7 +1069,7 @@ def _iter_index_page_boundary(offset):
 
     if offset > 0:
         f.seek(offset - 1)
-        indent_next = f.read(1) in (b"\\n", b"\\r")
+        indent_next = f.read(1) in (b"\n", b"\r")
     else:
         indent_next = True
 
@@ -1017,16 +1096,16 @@ def _iter_index_page_boundary(offset):
                 yield (False, 0, 0)
                 break
 
-            if ch == "\\n":
+            if ch == "\n":
                 indent_next = True
                 yield (False, 0, 0)
                 break
 
-            if ch == "\\r":
+            if ch == "\r":
                 indent_next = True
                 pos = read_pos
                 nxt = f.read(1)
-                if nxt and nxt != b"\\n":
+                if nxt and nxt != b"\n":
                     f.seek(pos)
                 elif nxt:
                     read_pos += 1
