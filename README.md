@@ -487,3 +487,43 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 - 59KB TXT 打开时间约 10 秒，虽然比之前稍有改善，但仍然偏长。复用文件句柄和减少逐字符 `tell()` 带来的启动改善都有限，尚不能确定剩余耗时具体来自页数统计、页偏移索引建立还是页面解析本身。
 - 不同换行格式兼容性仍属待测项，不得将 LF/CRLF/CR 全部标记为已通过。
 - 下一步优先在全书扫描阶段加入轻量耗时统计，分别测量打开文件、页数统计/页偏移索引建立和恢复阅读位置等阶段；依据实际测量结果决定是否采用“先显示第一页、后台渐进式统计页数与建立索引”的方案。渐进式方案必须保留页码准确性、GP14/GP15 导航和恢复位置一致性，不能未经设计就取消扫描。
+
+## 2026-12-04 启动耗时分阶段诊断（待实机测量）
+
+### 修改内容
+- 文件：`main.py`。
+- 新增基于 MicroPython `time.ticks_us()` / `time.ticks_diff()` 的轻量计时，只记录耗时，不改变文件解析、页偏移索引、页面缓存、按键和 OLED 显示行为。
+- Thonny Shell 会输出以下诊断行：
+
+```text
+[TIMING] startup prep: load_state=...ms scan_files=...ms
+[TIMING] page scan: open=...ms scan=...ms total=...ms pages=... bytes=... index=...
+[TIMING] open_book: stat=...ms count=...ms restore=...ms first_page=...ms total=...ms
+[TIMING] program_to_reader=...ms
+```
+
+### 字段含义
+- `load_state`：读取并解析 A/B 阅读状态文件。
+- `scan_files`：扫描 Pico 根目录中的 TXT 文件。
+- `page scan open`：打开当前 TXT 文件的耗时。
+- `page scan scan`：逐页解析整本 TXT、计算总页数并构建页偏移索引的耗时。
+- `page scan total`：全书扫描函数的总耗时，包含打开和关闭文件等开销。
+- `pages` / `bytes` / `index`：扫描得到的页数、文件字节数和完整页偏移索引条目数；若索引因内存不足不可用，`index=0`。
+- `open_book stat`：读取文件大小信息的耗时。
+- `open_book count`：调用全书扫描函数的总耗时。
+- `open_book restore`：清理缓存、校正阅读偏移和页码、设置阅读状态的耗时。
+- `open_book first_page`：读取恢复页并绘制 OLED 的耗时。
+- `open_book total`：打开书籍函数总耗时。
+- `program_to_reader`：从主程序计时基准（模块导入完成后）到启动流程结束的总耗时，包含 OLED/字体初始化及启动流程。
+
+### 实机测量方法
+1. 将最新 `main.py` 复制到 Pico 根目录，保留 `sh1106.py`、`ufont.py`、`FusionPixel_12.bmf` 和两个阅读状态文件。
+2. 使用 Thonny 软复位或重新运行程序，等待恢复到阅读页面。
+3. 在 Shell 中复制所有 `[TIMING]` 行；同一本 TXT 连续测量两次时，记录文件大小、页数和每项毫秒数。
+4. 将 `[TIMING]` 行完整发回，以判断主要耗时在状态读取、目录扫描、全书逐页解析/索引、页面恢复还是字体/OLED 初始化。
+
+### 当前状态与限制
+- 代码已提交 GitHub；尚未经过 Pico 实机测量，不能宣称启动时间已改善。
+- 诊断输出不显示在 OLED 上，不改变总页数计算方式，也没有引入后台扫描或渐进式页码。
+- `program_to_reader` 的计时起点在标准库/模块导入完成后，因此不包含 MicroPython 加载 `main.py` 和执行 import 本身的时间；它用于拆解程序内部启动耗时。
+- 测量后再决定是否重构为先显示第一页、后台渐进式建立索引；在确认扫描占比前不改动现有启动流程。
