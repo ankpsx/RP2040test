@@ -267,3 +267,20 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 - 原因：待机函数只等待按键释放并恢复屏幕，明确丢弃了唤醒按键，没有调用正常按键处理函数。
 - 最新修正：记录唤醒时 GP14/GP15 的按下状态；恢复 OLED 和原界面后，GP14 调用 `handle_prev()`，GP15 调用 `handle_next()`，双键同时按下调用 `combo_short()`。因此唤醒动作同时执行原本的单键/双键操作。
 - 仍需实机验收：GP14 唤醒并上一页、GP15 唤醒并下一页、双键唤醒执行组合短按；USB CDC 继续保持可用。代码提交不等于实机验收完成。
+
+
+## 2026-12-04 USB 兼容待机最终实机验收 — PASS
+用户已使用最新 `ReadBook_V3_1.py` 在 Raspberry Pi Pico RP2040 上完成实机测试，并确认本次更新的所有功能正常。
+
+| 验收项目 | 结果 |
+|---|---|
+| 自动待机后 OLED 关闭 | PASS |
+| GP15 唤醒并直接执行下一页 | PASS |
+| GP14 唤醒并直接执行上一页 | PASS |
+| 唤醒后恢复原阅读界面和正常操作 | PASS |
+| 待机唤醒后 Thonny Ctrl+C 可重新出现 `>>>`，无需拔插 USB | PASS |
+| 本次更新整体功能 | PASS |
+
+最终采用 OLED 关闭、CPU/USB 保持运行的普通轮询待机；不使用 `machine.idle()`、`lightsleep()` 或 `dormant`。唤醒按键会在屏幕恢复后执行对应的正常按键动作。该方案优先保证 USB CDC 稳定性，不属于低功耗硬件深度休眠。
+
+此记录来自用户实际硬件验收反馈。后续维护应以当前已通过验收的 `ReadBook_V3_1.py` 为基准，不要恢复此前 USB CDC 失联的 idle/dormant 待机实现。
