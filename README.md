@@ -240,6 +240,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | Paragraph indentation, automatic wrapping, page layout | PASS for the tested TXT |
 | GP14 previous-page and GP15 next-page navigation | PASS |
 | Fast repeated forward/backward navigation and page-number consistency | PASS |
+| Previous-page navigation with completed persistent index | Pending retest after restoring missing binary-search helper |
 | First-page boundary protection | PASS |
 | Reading-position restoration | PASS |
 | OLED-off polling standby and GP14/GP15 wake behavior | PASS |
@@ -436,6 +437,14 @@ The current code now:
 **PASS — automatic standby is suppressed during background indexing.** The user confirmed that the automatic-standby timeout was set to 1 minute for this 112.8-second indexing run. The reader remained active and completed all 858 pages / 858 index entries without entering standby. This directly verifies that indexing continues even when its duration exceeds the configured inactivity timeout.
 
 **PASS — normal automatic standby resumes after indexing.** The user confirmed that, after the background index completed, the reader correctly entered standby after the configured 1-minute idle period. This completes the real-device verification of both sides of the standby fix: standby is suppressed while indexing is active, then restored normally after indexing finishes.
+
+### Navigation regression hotfix — missing page-index lookup (2026-12-04)
+
+A physical test exposed a runtime regression when pressing GP14 after the full page index was available: `prev_page()` called `find_page_index(page_offset)`, but that helper was absent from the source, raising `NameError` and stopping the program.
+
+The hotfix restores `find_page_index(target_offset)` as a lower-bound binary search over the completed, strictly increasing `page_offsets` array. It returns the zero-based index of the greatest page-start offset not greater than the requested offset, matching the indexing convention used by `prev_page()`. No page parser, cache format, page offsets, forward-navigation logic, button timing, or standby behavior is changed.
+
+**Status: code fix committed; physical GP14 previous-page navigation and GP14/GP15 regression test pending.** Do not mark navigation PASS for this hotfix until the user confirms it on the Pico.
 
 ## 13.3. Phase 3 — persistent page-offset index cache (2026-12-04)
 
