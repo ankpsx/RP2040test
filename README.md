@@ -78,6 +78,8 @@ Buttons use internal pull-up resistors. A pressed button reads low.
 - GP14: previous page while reading.
 - GP15: next page while reading.
 - Maintains a short in-RAM page-offset history (maximum 32 entries) to support previous-page navigation.
+- Builds a file-offset checkpoint every 32 pages while counting pages. If the in-RAM history is exhausted, previous-page navigation scans forward from the nearest earlier checkpoint and rebuilds a batch of page offsets, rather than rescanning separately for every previous-page press.
+- The first-page boundary is enforced: pressing GP14 at P1 keeps the reader at byte offset 0, resets page history, and redraws the actual first page.
 - Supports direct page-number navigation through the Go To Page menu.
 - Total pages are counted by scanning the file with the reader's page-splitting logic. This can take time for large books.
 - Automatic page turning can be enabled or disabled.
@@ -166,8 +168,8 @@ Save behavior:
 
 - Page cache limit: 8 pages.
 - Cache logic attempts to keep at least approximately 30 KB free RAM and shrinks the cache toward a minimum of 3 pages when memory is low.
-- Uses garbage collection during reading and page changes.
-- Does not build a complete page index for the book.
+- Avoids running garbage collection after every page render; it performs a grouped collection once per 16 rendered pages, while retaining low-memory cache-reduction safeguards.
+- Does not build a complete per-page index for the book; it stores sparse file-offset checkpoints every 32 pages.
 - Chapter list limit: 20; bookmarks limit: 3; history limit: 5.
 - These are best-effort low-memory safeguards, not a guarantee that every very large file will fit or run without memory pressure.
 
@@ -183,6 +185,9 @@ Save behavior:
 | `MAX_FILES` | 30 | Maximum TXT files listed |
 | `PAGE_CACHE_LIMIT` | 8 | Maximum cached pages |
 | `CACHE_MIN_FREE` | 30000 | Approximate free-RAM threshold |
+| `PAGE_CHECKPOINT_INTERVAL` | 32 pages | Interval between sparse page-offset checkpoints |
+| `page_render_count` | 16 pages | Grouped garbage-collection interval |
+| SPI baud rate | 4,000,000 Hz | OLED SPI communication clock |
 | `SAVE_INTERVAL` | 10000 ms | Periodic save interval |
 | `SAVE_EVERY_PAGES` | 5 | Save after this many page changes |
 | `COMBO_LONG_MS` | 900 ms | Two-button long-press threshold |
@@ -330,3 +335,50 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 | `README.md` | 仓库根目录说明文档 | 否 |
 
 仓库根目录保留的旧开发入口文件不属于本部署包。日常部署请以仓库根目录的四个运行文件为准。
+
+
+## 2026-12-04 翻页性能与 SPI 频率更新（待实机验收）
+
+本次更新针对 OLED 刷新速度和 GP14 上一页在长时间连续翻页后的性能问题。以下记录对应当前 `main.py` 源码；代码已更新到 GitHub，但本次性能修改尚未收到新的完整实机验收结果。
+
+### SPI 通信频率
+- SH1106 SPI 初始化频率由 1MHz 调整为 4MHz（`baudrate=4000000`）。
+- SPI 引脚和模式保持不变：SCK=GP18、MOSI=GP19、polarity=0、phase=0。
+- 该修改旨在缩短 OLED 数据传输时间；实际稳定性仍以目标 OLED 模块的实机测试为准。
+
+### 页面渲染与垃圾回收
+- `ufont.py` 不再在字体绘制过程中按字符频繁调用 `gc.collect()`。
+- `main.py` 不再在每页读取和 OLED 刷新后立即强制垃圾回收。
+- 改为每完成 16 次页面渲染集中执行一次垃圾回收；低内存时原有缓存缩减和回收保护仍保留。
+- 用户此前实测反馈翻页“快了一些”；这属于第一轮优化的用户反馈，不代表本次 4MHz 和 GP14 批量历史优化已全部通过验收。
+
+### GP14 上一页批量恢复历史
+- GP15 下一页继续使用当前页的 `next_offset` 前进，逻辑未在本次修改中改变。
+- GP14 优先使用最多 32 项的内存页面历史。
+- 当历史不足时，`find_previous_page_offsets(target_offset)` 从最近的前置页偏移检查点开始扫描，一次性收集沿途页面起点，并批量补入 `page_history`。
+- 后续连续按 GP14 上一页可直接使用刚补回的历史，不必每按一次都重新扫描文件。
+- 检查点间隔为 32 页；页面历史仍限制为最多 32 项，以控制 RAM 使用量。
+- 保留 P1 边界保护：在第一页继续按 GP14 时，页码、文件偏移和历史统一归零，并重新绘制文件真正的第一页，避免只改页码而屏幕正文未更新。
+
+### 当前按键参数
+- GP14/GP15 长按首次重复延迟：450ms。
+- 长按重复间隔：180ms。
+- 按键消抖：35ms。
+- GP14/GP15 的按键扫描仍在主循环中每 20ms 执行一次。
+
+### 本次验收状态
+| 项目 | 当前状态 |
+|---|---|
+| SPI 频率设置为 4MHz | 已提交代码；待确认长时间显示稳定性 |
+| 第一轮减少频繁垃圾回收 | 用户此前反馈翻页速度有所提升 |
+| GP14 超过 32 页后的批量历史恢复 | 已提交代码；待实机连续向前翻页验证 |
+| GP15 下一页原有行为 | 本次未修改；仍需回归测试 |
+| GP14 到达 P1 后不再越界 | 之前用户已实机确认正常；本次保留该修复 |
+
+建议实机测试：从较后页连续按住 GP14，尤其跨过 32 页历史边界；再测试 GP15 连续向后翻页；最后回到 P1，确认不会继续向前越界。若发现问题，应记录当时页码、按键方向和 Thonny Shell 输出。
+
+### 后续维护规则
+- 每次修改 `main.py`、`ufont.py`、`sh1106.py` 或字体构建流程，都必须在同一次工作中同步更新本 README。
+- README 应记录修改日期、涉及文件、行为变化、关键参数、原因及验收状态。
+- 修改程序后先核对源码，再核对 README；两者描述必须一致。
+- 未经用户实机确认的功能只能标记为“待实机验收”，不能写成 PASS。
