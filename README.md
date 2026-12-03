@@ -518,7 +518,7 @@ The latest ufont.py keeps the existing 64-entry FIFO bitmap cache and adds one r
 - The shared buffer is safe for the current synchronous display.blit() flow: each glyph is blitted before the buffer is reused for the next character.
 - No BMF data, glyph mapping, font size, spacing, wrapping, pagination, OLED transfer, SPI settings, page cache, button handling, or reader-state files are changed.
 
-**Hardware status: code committed; physical verification pending.** Compare [TIMING] show_page draw times against the previous 64-glyph-cache baseline. Verify Chinese, English, digits, punctuation, reverse/night-mode rendering if used, forward/backward navigation, and available RAM. Do not claim a speedup until measured on the Pico.
+**Hardware status: PASS for display and navigation regression.** The user confirmed Chinese, English, punctuation, and forward/backward navigation are normal after installing this build. The reported 14 draw samples averaged approximately 163.9ms (median 171.8ms; range 114.7–208.8ms), compared with the previous measured average of about 165.9ms. This is a small improvement and not yet a conclusive performance gain; long-session RAM behavior remains to be monitored.
 
 ## 14. Relevant GitHub links
 
