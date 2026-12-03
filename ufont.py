@@ -95,6 +95,17 @@ class BMFont:
             framebuf.MONO_HLSB
         )
 
+        # Reusable 128x12 monochrome staging row. Glyphs are assembled in
+        # MONO_HLSB, then one clipped-width blit transfers the completed row
+        # to the SH1106 MONO_VLSB framebuffer.
+        self._line_buffer = bytearray(16 * self.font_size)
+        self._line_fb = framebuf.FrameBuffer(
+            self._line_buffer,
+            128,
+            self.font_size,
+            framebuf.MONO_HLSB
+        )
+
     @timeit
     def _to_bit_list(self, byte_data, font_size, *, _height=None, _width=None):
         """将字节数据转换为点阵数据
@@ -191,19 +202,41 @@ class BMFont:
         self._glyph_cache_order.append(word_code)
         return bitmap
 
+    def _flush_mono_line(self, display, has_glyph, origin_x, line_y, line_width):
+        if has_glyph and line_width > 0:
+            # Keep the backing stride at 128 pixels while limiting the visible
+            # source width to the actual line extent.
+            line_view = framebuf.FrameBuffer(
+                self._line_buffer,
+                line_width,
+                self.font_size,
+                framebuf.MONO_HLSB,
+                128
+            )
+            display.blit(line_view, origin_x, line_y)
+
+        self._line_fb.fill(0)
+
     @timeit
     def text(self, display, string, x, y, color=1, *, font_size=None, reverse=False, clear=False, show=False,
              half_char=True, auto_wrap=False, **kwargs):
-        """通过显示屏显示文字（复用点阵缓冲区的低内存版本）"""
+        """显示文字；SH1106 原字号路径按行暂存，减少屏幕帧缓冲区 blit 次数。"""
         font_size = font_size or self.font_size
         initial_x = x
         fast_mono = color <= 1 and font_size == self.font_size
 
-        # 常用的原始字号单色路径复用同一个缓冲区和 FrameBuffer，
-        # 避免每个字符都创建 bytearray 与 FrameBuffer 对象。
-        if fast_mono:
-            glyph_buffer = self._render_buffer
-            glyph_fb = self._render_fb
+        # 当前阅读器的 SH1106 是 128x64，屏幕缓冲区为 MONO_VLSB；
+        # 字库字形为 12x12 MONO_HLSB。先在 HLSB 行缓冲区组合，再整行转换。
+        batch_mono = (
+            fast_mono
+            and self.font_size == 12
+            and self.bitmap_size == 24
+            and getattr(display, "width", 0) == 128
+            and hasattr(display, "renderbuf")
+            and hasattr(display, "pages_to_update")
+            and initial_x >= 0
+            and not reverse
+        )
 
         # 清屏
         try:
@@ -211,6 +244,97 @@ class BMFont:
                 display.clear()
         except AttributeError:
             print("请自行调用 display.fill(*) 清屏")
+
+        if batch_mono:
+            line_origin = initial_x
+            line_y = y
+            line_width = 0
+            line_has_glyph = False
+            self._line_fb.fill(0)
+
+            for char_index in range(len(string)):
+                ch = string[char_index]
+
+                # 自动换行：先提交上一行，再开始新行。
+                if auto_wrap:
+                    if ((x + font_size // 2 >= display.width and ord(ch) < 128 and half_char) or
+                            (x + font_size >= display.width and (not half_char or ord(ch) > 128))):
+                        self._flush_mono_line(
+                            display, line_has_glyph, line_origin, line_y, line_width
+                        )
+                        y += font_size
+                        x = initial_x
+                        line_origin = initial_x
+                        line_y = y
+                        line_width = 0
+                        line_has_glyph = False
+
+                # 换行
+                if ch == '\\n':
+                    self._flush_mono_line(
+                        display, line_has_glyph, line_origin, line_y, line_width
+                    )
+                    y += font_size
+                    x = initial_x
+                    line_origin = initial_x
+                    line_y = y
+                    line_width = 0
+                    line_has_glyph = False
+                    continue
+
+                # Tab 可能产生行内空档，先提交当前连续绘制段。
+                elif ch == '\\t':
+                    self._flush_mono_line(
+                        display, line_has_glyph, line_origin, line_y, line_width
+                    )
+                    x = ((x // font_size) + 1) * font_size + initial_x % font_size
+                    line_origin = x
+                    line_y = y
+                    line_width = 0
+                    line_has_glyph = False
+                    continue
+
+                # 其它控制字符不显示
+                elif ord(ch) < 16:
+                    continue
+
+                # 超出显示范围的字符不绘制
+                if x >= display.width or y >= display.height:
+                    continue
+
+                bitmap_data = self.get_bitmap(ch)
+                self._render_buffer[:] = bitmap_data
+
+                # 所有字形先组合到同格式的行缓冲区。
+                relative_x = x - line_origin
+                self._line_fb.blit(self._render_fb, relative_x, 0)
+                line_has_glyph = True
+
+                right = relative_x + font_size
+                available = display.width - line_origin
+                if right > available:
+                    right = available
+                if right > line_width:
+                    line_width = right
+
+                # 英文字符半格显示
+                if ord(ch) < 128 and half_char:
+                    x += (font_size * 2) // 3
+                else:
+                    x += font_size
+
+            self._flush_mono_line(
+                display, line_has_glyph, line_origin, line_y, line_width
+            )
+
+            if show:
+                display.show()
+            return
+
+        # 兼容路径：其它显示器、缩放/彩色绘制及 reverse 模式保持逐字符实现。
+        if fast_mono:
+            glyph_buffer = self._render_buffer
+            glyph_fb = self._render_fb
 
         for char_index in range(len(string)):
             ch = string[char_index]
@@ -242,14 +366,12 @@ class BMFont:
             bitmap_data = self.get_bitmap(ch)
 
             if fast_mono:
-                # 完整覆盖缓冲区，确保上一个字符或 reverse 状态不残留。
                 glyph_buffer[:] = bitmap_data
                 if reverse:
                     for i in range(len(glyph_buffer)):
                         glyph_buffer[i] = (~glyph_buffer[i]) & 0xff
                 display.blit(glyph_fb, x, y)
             else:
-                # 缩放或彩色路径保持原有处理方式，避免改变既有显示行为。
                 bitmap = bytearray(bitmap_data)
                 if reverse:
                     for i in range(len(bitmap)):
