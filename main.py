@@ -29,6 +29,7 @@ import os
 import gc
 import json
 import binascii
+import struct
 from array import array
 
 # 启动性能诊断基准：只计时，不改变阅读流程。
@@ -44,6 +45,11 @@ FONT_FILE = "FusionPixel_12.bmf"
 STATE_A = "reader_a.json"
 STATE_B = "reader_b.json"
 STATE_TMP = "reader_tmp.json"
+
+# Persistent page-offset index cache (separate from reader state files).
+INDEX_CACHE_VERSION = 1
+INDEX_CACHE_MAGIC = b"FPIDX1"
+INDEX_CACHE_HEADER = "<6sBIIHI"
 
 PAGE_LINES = 4
 SCREEN_WIDTH = 128
@@ -1147,6 +1153,160 @@ def _iter_index_page_boundary(offset):
     yield (True, read_pos, read_pos < file_size)
 
 
+def index_cache_path(name):
+    name_crc = binascii.crc32(name.encode("utf-8")) & 0xffffffff
+    return "idx_%08x.pidx" % name_crc
+
+
+def index_cache_mtime(name):
+    # MicroPython VFS stat tuple: mtime is field 8 where supported.
+    try:
+        info = os.stat(name)
+        if len(info) > 8:
+            return int(info[8]) & 0xffffffff
+    except:
+        pass
+    return 0
+
+
+def load_page_index_cache(name, size, target_offset):
+    global page_offsets
+    global page_checkpoints
+    global page_index_complete
+    global total_pages
+    global index_scan_active
+    global index_scan_index_available
+    global page_number
+
+    cache_name = index_cache_path(name)
+    try:
+        with open(cache_name, "rb") as cache:
+            header_size = struct.calcsize(INDEX_CACHE_HEADER)
+            header = cache.read(header_size)
+            if len(header) != header_size:
+                return False
+
+            magic, version, cached_size, cached_mtime, name_len, pages = struct.unpack(
+                INDEX_CACHE_HEADER, header
+            )
+            if (
+                magic != INDEX_CACHE_MAGIC
+                or version != INDEX_CACHE_VERSION
+                or cached_size != size
+                or cached_mtime != index_cache_mtime(name)
+                or pages < 1
+                or name_len < 1
+                or name_len > 255
+            ):
+                return False
+
+            cached_name = cache.read(name_len)
+            if cached_name != name.encode("utf-8"):
+                return False
+
+            data_len = pages * 4
+            payload = cache.read(data_len)
+            crc_bytes = cache.read(4)
+            if len(payload) != data_len or len(crc_bytes) != 4 or cache.read(1):
+                return False
+
+            expected_crc = struct.unpack("<I", crc_bytes)[0]
+            actual_crc = binascii.crc32(header + cached_name + payload) & 0xffffffff
+            if actual_crc != expected_crc:
+                return False
+
+        offsets = array("I")
+        offsets.frombytes(payload)
+        if len(offsets) != pages or offsets[0] != 0:
+            return False
+
+        previous = -1
+        for value in offsets:
+            if value <= previous or value >= size:
+                return False
+            previous = value
+
+        checkpoints = []
+        for i in range(0, pages, PAGE_CHECKPOINT_INTERVAL):
+            checkpoints.append(offsets[i])
+
+        page_offsets = offsets
+        page_checkpoints = checkpoints
+        total_pages = pages
+        page_index_complete = True
+        index_scan_active = False
+        index_scan_index_available = True
+
+        # Reconstruct the displayed page number for restored/bookmark offsets.
+        lo = 0
+        hi = pages
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if offsets[mid] <= target_offset:
+                lo = mid + 1
+            else:
+                hi = mid
+        if lo > 0:
+            page_number = lo
+
+        print("[INDEX] persistent cache hit: pages=%d bytes=%d" % (pages, size))
+        return True
+    except Exception as e:
+        print("[INDEX] cache load ignored:", e)
+        return False
+
+
+def save_page_index_cache(name, size):
+    if page_offsets is None or not page_index_complete:
+        return False
+    if len(page_offsets) != total_pages or total_pages < 1:
+        return False
+
+    cache_name = index_cache_path(name)
+    temp_name = cache_name + ".tmp"
+    try:
+        name_bytes = name.encode("utf-8")
+        if len(name_bytes) > 255:
+            return False
+
+        header = struct.pack(
+            INDEX_CACHE_HEADER,
+            INDEX_CACHE_MAGIC,
+            INDEX_CACHE_VERSION,
+            size,
+            index_cache_mtime(name),
+            len(name_bytes),
+            total_pages
+        )
+        payload = page_offsets.tobytes()
+        crc = binascii.crc32(header + name_bytes + payload) & 0xffffffff
+
+        with open(temp_name, "wb") as cache:
+            cache.write(header)
+            cache.write(name_bytes)
+            cache.write(payload)
+            cache.write(struct.pack("<I", crc))
+
+        # A power loss before rename leaves the previous cache intact.
+        # If replacement is interrupted after removal, the next open safely rebuilds.
+        try:
+            os.remove(cache_name)
+        except:
+            pass
+        os.rename(temp_name, cache_name)
+        print("[INDEX] persistent cache saved: pages=%d bytes=%d" % (
+            total_pages, size
+        ))
+        return True
+    except Exception as e:
+        print("[INDEX] cache save ignored:", e)
+        try:
+            os.remove(temp_name)
+        except:
+            pass
+        return False
+
+
 def close_page_index_scan():
     global index_scan_handle
     global index_scan_active
@@ -1186,6 +1346,12 @@ def start_page_index_scan(target_offset, target_page):
     global index_scan_page_parse_us
 
     close_page_index_scan()
+
+    # Reuse a complete, validated on-device index without invoking the page parser.
+    if load_page_index_cache(current_file, file_size, target_offset):
+        index_scan_target_offset = target_offset
+        index_scan_target_page = page_number
+        return
 
     page_checkpoints = [0]
     try:
@@ -1336,6 +1502,9 @@ def step_page_index_scan():
         avg_parse_us = index_scan_parse_us // max(1, index_scan_total)
         avg_step_us = index_scan_work_us // max(1, index_scan_step_count)
         close_page_index_scan()
+
+        # Persist only a complete full offset index; sparse fallback remains RAM-only.
+        save_page_index_cache(current_file, file_size)
 
         print("[TIMING] background index complete: %.1fms pages=%d bytes=%d index=%d" % (
             elapsed_us / 1000,
