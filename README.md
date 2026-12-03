@@ -252,7 +252,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | Paragraph indentation, automatic wrapping, page layout | PASS for the tested TXT |
 | GP14 previous-page and GP15 next-page navigation | PASS |
 | Fast repeated forward/backward navigation and page-number consistency | PASS |
-| Go To Page hold-to-accelerate adjustment | Implemented; awaiting physical-device verification |
+| Go To Page hold-to-accelerate adjustment | PASS — user confirmed short-press and hold-to-accelerate behavior works on the physical Pico |
 | Previous-page navigation with completed persistent index | PASS — GP14 previous-page and GP15 next-page both physically retested after restoring `find_page_index()`; user confirmed both directions work |
 | First-page boundary protection | PASS |
 | Reading-position restoration | PASS |
