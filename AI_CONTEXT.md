@@ -251,3 +251,11 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 - Main program: https://github.com/ankpsx/RP2040test/blob/feature/readbook-v3-1-stability/ReadBook_V3_1.py
 - Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/feature/readbook-v3-1-stability/ReadBook_V3_1.py
 - This document: https://github.com/ankpsx/RP2040test/blob/feature/readbook-v3-1-stability/AI_CONTEXT.md
+
+
+## 2026-12-04 USB CDC 自动休眠验收更新
+- 用户实测：使用 machine.idle() 的 USB-compatible sleep 后，屏幕可由 GP14/GP15 唤醒并恢复阅读，但 Thonny Shell 按 Enter 无提示符，Ctrl+C 也无响应；必须拔插 USB 才能重新通信。
+- 因此 machine.idle() 方案判定失败，不得标记 USB CDC 已修复。
+- 当前代码改为 OLED 关闭后的普通轮询待机：不调用 machine.idle()、lightsleep()、dormant，也不安装临时 GPIO IRQ；每 20ms 检查 GP14/GP15，并用 time.sleep_ms(20) 让 MicroPython 正常处理运行时任务。该改动仍需用户实机验收，不能预先宣称修复成功。
+- 验收：自动待机后屏幕关闭；GP14/GP15 任一键唤醒并恢复原页面；唤醒后 Thonny Shell 的 Ctrl+C 应能中断程序，重新出现 REPL（>>>），无需拔插 USB；随后程序可正常重新运行。若 USB 仍失联，应继续检查 MicroPython v1.29.0 RP2 USB CDC/TinyUSB 行为及固件问题。
+- 代价：这不是低功耗硬件休眠，只是 OLED 关闭的待机，功耗会高于 dormant/lightsleep；优先保证 USB 通信。
