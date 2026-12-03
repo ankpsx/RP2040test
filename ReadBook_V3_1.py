@@ -2261,17 +2261,8 @@ except Exception as e:
 
 
 # ============================================================
-# 38. 自动休眠（保留 USB CDC 通信）
+# 38. 自动休眠（USB CDC 兼容：屏幕关闭、普通轮询等待）
 # ============================================================
-
-# Pin IRQ 回调只设置标志，不在中断上下文中执行显示或文件操作。
-sleep_wake_requested = False
-
-
-def _sleep_wake_irq(pin):
-    global sleep_wake_requested
-    sleep_wake_requested = True
-
 
 def enter_usb_compatible_sleep():
     global last_activity_time
@@ -2281,7 +2272,6 @@ def enter_usb_compatible_sleep():
     global prev_down_time, next_down_time
     global prev_long, next_long
     global combo_start, combo_long_done
-    global sleep_wake_requested
 
     # 休眠前先保存阅读位置；若保存失败则暂不休眠。
     save_state()
@@ -2289,53 +2279,22 @@ def enter_usb_compatible_sleep():
         last_activity_time = time.ticks_ms()
         return
 
-    # 按键必须先全部松开，避免把已经按下的按键当作新的唤醒边沿。
+    # 按键必须先全部松开，避免把已按下的键当作唤醒动作。
     while btn_prev.value() == 0 or btn_next.value() == 0:
         time.sleep_ms(20)
 
-    # 先关闭 OLED。CPU idle 等待期间保持 USB CDC 和其他外设继续运行。
+    # 只关闭 OLED，不关闭 CPU、USB 或其他外设。
     try:
         oled.sleep(True)
     except Exception as e:
         print("OLED sleep error:", e)
 
-    sleep_wake_requested = False
-    sleep_entered = False
+    print("Entering USB-compatible standby; press GP14 or GP15 to wake.")
 
-    try:
-        # 用普通 GPIO 下降沿中断唤醒，不使用 RP2040 DORMANT_WAKE 寄存器。
-        btn_prev.irq(trigger=Pin.IRQ_FALLING, handler=_sleep_wake_irq)
-        btn_next.irq(trigger=Pin.IRQ_FALLING, handler=_sleep_wake_irq)
-
-        print("Entering USB-compatible sleep; press GP14 or GP15 to wake.")
-
-        # machine.idle() 只让 CPU 等待中断，不关闭 USB/外设时钟。
-        # USB CDC 中断可正常处理；GP14/GP15 下降沿中断可立即结束等待。
-        # 相比 lightsleep，这种方式省电幅度较小，但优先保证 USB 通信稳定。
-        while not sleep_wake_requested:
-            if btn_prev.value() == 0 or btn_next.value() == 0:
-                sleep_wake_requested = True
-                break
-            machine.idle()
-
-        sleep_entered = True
-
-    except Exception as e:
-        print("USB-compatible sleep error:", e)
-
-    finally:
-        # 退出休眠后移除本函数安装的临时中断，恢复原有轮询按键逻辑。
-        try:
-            btn_prev.irq(handler=None)
-        except Exception:
-            pass
-        try:
-            btn_next.irq(handler=None)
-        except Exception:
-            pass
-
-    if not sleep_entered:
-        print("Sleep was not entered; display restored.")
+    # 不使用 machine.idle/lightsleep/dormant，也不安装 GPIO IRQ。
+    # 用普通短周期休眠轮询按键，使主机 USB CDC 通信保持正常处理节奏。
+    while btn_prev.value() == 1 and btn_next.value() == 1:
+        time.sleep_ms(20)
 
     # 唤醒键只负责唤醒，不把这次按下误当成翻页指令。
     while btn_prev.value() == 0 or btn_next.value() == 0:
