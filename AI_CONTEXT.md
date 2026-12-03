@@ -82,9 +82,9 @@ The main menu contains:
 - Default is 5 minutes. The setting is persisted in the A/B state files; older state files without this field default to 5 minutes.
 - Any physical button transition on GP14 or GP15 resets the inactivity timer. Automatic page turns do not reset it.
 - When the timeout expires, the reader saves its state, sends the SH1106 display-off command, and enters a USB-compatible timed light-sleep loop.
-- The loop calls `machine.lightsleep(1000)` with a 1-second timeout. On RP2 MicroPython, the timed-sleep path can keep the USB clock enabled when the USB device is already configured by the host; this is intended to avoid the USB CDC disconnect observed after the previous no-argument dormant sleep.
+- The loop uses `machine.idle()`, which gates the CPU while leaving peripherals and USB clock operational. USB CDC interrupts can continue to be serviced while the reader waits.
 - GP14 and GP15 use temporary falling-edge `Pin.irq` handlers to wake the loop immediately. The callback only sets a flag; normal program flow then removes the temporary IRQ handlers, waits for the wake button to be released, re-enables the OLED, and redraws the current screen.
-- This replaces RP2040 DORMANT mode. It is a shallower, timed low-power sleep and may consume more current than dormant sleep. It is not a physical power disconnect; actual current must be measured. USB preservation depends on the host having configured the USB device before sleep.
+- This replaces RP2040 DORMANT mode and timed `lightsleep`. It prioritizes USB CDC responsiveness over maximum power saving: CPU idle should reduce active CPU power, but power consumption will be higher than dormant sleep and must be measured. It is not a physical power disconnect.
 
 - File picker browses discovered TXT files.
 - Bookmark storage limit: 3 entries. A bookmark stores filename, byte offset, and page number.
@@ -202,7 +202,7 @@ These items must not be described as verified until tested on the actual Pico:
 8. Page counting scans the whole book and can be slow for large files.
 9. The font fallback path uses the OLED's built-in text drawing and cannot correctly render Chinese.
 10. The current page cache and free-RAM thresholds are approximate; very large books and long sessions require real-device testing.
-11. **Previous dormant sleep passed the OLED and GPIO wake acceptance test on 2026-12-04, but USB CDC did not pass.** After waking from automatic dormant sleep, the user reported that Thonny could no longer communicate; unplugging and reconnecting USB restored the COM port. The current source therefore replaces dormant sleep with USB-compatible timed light sleep. This new implementation is committed but is NOT yet physically validated. Test automatic sleep, GP14/GP15 wake, OLED/page restoration, and Thonny communication without unplugging USB.
+11. **Previous dormant sleep passed the OLED and GPIO wake acceptance test on 2026-12-04, but USB CDC did not pass.** After waking from automatic dormant sleep, the user reported that Thonny could no longer communicate; unplugging and reconnecting USB restored the COM port. The source was first changed to timed light sleep; the user's test showed USB communication returned automatically but only after about 10 seconds. The current source now uses `machine.idle()` while waiting for GP14/GP15 IRQs, to keep USB and peripheral clocks running continuously. This latest idle-based change is committed but is NOT yet physically validated. Test automatic sleep, GP14/GP15 wake, OLED/page restoration, and immediate Thonny communication without unplugging USB.
 12. Measure actual battery current during dormant sleep; OLED display-off does not disconnect OLED VCC or the Pico board regulator.
 
 ## 8.1 Physical hardware acceptance record — 2026-12-04
