@@ -2620,21 +2620,32 @@ def show_goto():
     oled.show()
 
 
-def goto_prev():
+def goto_page_step(held_ms):
+
+    if held_ms >= 3000:
+        return 50
+    if held_ms >= 2000:
+        return 20
+    if held_ms >= 1000:
+        return 5
+    return 1
+
+
+def goto_prev(step=1):
 
     global goto_page
 
-    if goto_page > 1:
-        goto_page -= 1
-
+    goto_page = max(1, goto_page - step)
     show_goto()
 
 
-def goto_next():
+def goto_next(step=1):
 
     global goto_page
 
-    goto_page += 1
+    goto_page += step
+    if page_index_complete and total_pages > 0:
+        goto_page = min(goto_page, total_pages)
 
     show_goto()
 
@@ -2879,7 +2890,10 @@ def scan_buttons():
                     prev_repeat_time
                 ) >= REPEAT_INTERVAL:
 
-                    handle_prev()
+                    if screen_mode == "goto":
+                        goto_prev(goto_page_step(held))
+                    else:
+                        handle_prev()
 
                     prev_repeat_time = now
 
@@ -2925,7 +2939,10 @@ def scan_buttons():
                     next_repeat_time
                 ) >= REPEAT_INTERVAL:
 
-                    handle_next()
+                    if screen_mode == "goto":
+                        goto_next(goto_page_step(held))
+                    else:
+                        handle_next()
 
                     next_repeat_time = now
 
