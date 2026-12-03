@@ -47,9 +47,9 @@ STATE_B = "reader_b.json"
 STATE_TMP = "reader_tmp.json"
 
 # Persistent page-offset index cache (separate from reader state files).
-INDEX_CACHE_VERSION = 1
+INDEX_CACHE_VERSION = 2
 INDEX_CACHE_MAGIC = b"FPIDX1"
-INDEX_CACHE_HEADER = "<6sBIIHI"
+INDEX_CACHE_HEADER = "<6sBIIIIHI"
 
 PAGE_LINES = 4
 SCREEN_WIDTH = 128
@@ -207,6 +207,7 @@ index_scan_step_count = 0
 index_scan_target_offset = 0
 index_scan_target_page = 1
 index_scan_index_available = True
+index_scan_content_crc = None
 
 bookmarks = []
 reading_history = []
@@ -1169,7 +1170,20 @@ def index_cache_mtime(name):
     return 0
 
 
-def load_page_index_cache(name, size, target_offset):
+def file_content_crc32(name):
+    # Stream the complete TXT in small blocks to keep RAM usage constant.
+    # This detects same-name/same-size content changes even if mtime is unavailable.
+    crc = 0
+    with open(name, "rb") as source:
+        while True:
+            block = source.read(512)
+            if not block:
+                break
+            crc = binascii.crc32(block, crc)
+    return crc & 0xffffffff
+
+
+def load_page_index_cache(name, size, content_crc, target_offset):
     global page_offsets
     global page_checkpoints
     global page_index_complete
@@ -1186,7 +1200,7 @@ def load_page_index_cache(name, size, target_offset):
             if len(header) != header_size:
                 return False
 
-            magic, version, cached_size, cached_mtime, name_len, pages = struct.unpack(
+            magic, version, cached_size, cached_mtime, cached_content_crc, name_len, pages = struct.unpack(
                 INDEX_CACHE_HEADER, header
             )
             if (
@@ -1194,6 +1208,7 @@ def load_page_index_cache(name, size, target_offset):
                 or version != INDEX_CACHE_VERSION
                 or cached_size != size
                 or cached_mtime != index_cache_mtime(name)
+                or cached_content_crc != content_crc
                 or pages < 1
                 or name_len < 1
                 or name_len > 255
@@ -1265,8 +1280,10 @@ def load_page_index_cache(name, size, target_offset):
         return False
 
 
-def save_page_index_cache(name, size):
+def save_page_index_cache(name, size, content_crc):
     if page_offsets is None or not page_index_complete:
+        return False
+    if content_crc is None:
         return False
     if len(page_offsets) != total_pages or total_pages < 1:
         return False
@@ -1284,6 +1301,7 @@ def save_page_index_cache(name, size):
             INDEX_CACHE_VERSION,
             size,
             index_cache_mtime(name),
+            content_crc,
             len(name_bytes),
             total_pages
         )
@@ -1359,11 +1377,29 @@ def start_page_index_scan(target_offset, target_page):
     global index_scan_target_page
     global index_scan_index_available
     global index_scan_page_parse_us
+    global index_scan_content_crc
 
     close_page_index_scan()
 
+    # Verify the TXT contents, not just its name/size/mtime, before trusting a cache.
+    checksum_start_us = time.ticks_us()
+    try:
+        index_scan_content_crc = file_content_crc32(current_file)
+        checksum_us = time.ticks_diff(time.ticks_us(), checksum_start_us)
+        print("[INDEX] content checksum: %08x (%.1fms)" % (
+            index_scan_content_crc, checksum_us / 1000
+        ))
+    except Exception as e:
+        index_scan_content_crc = None
+        print("[INDEX] content checksum unavailable; cache reuse disabled:", e)
+
     # Reuse a complete, validated on-device index without invoking the page parser.
-    if load_page_index_cache(current_file, file_size, target_offset):
+    if (
+        index_scan_content_crc is not None
+        and load_page_index_cache(
+            current_file, file_size, index_scan_content_crc, target_offset
+        )
+    ):
         index_scan_target_offset = target_offset
         index_scan_target_page = page_number
         return
@@ -1519,7 +1555,9 @@ def step_page_index_scan():
         close_page_index_scan()
 
         # Persist only a complete full offset index; sparse fallback remains RAM-only.
-        save_page_index_cache(current_file, file_size)
+        save_page_index_cache(
+            current_file, file_size, index_scan_content_crc
+        )
 
         print("[TIMING] background index complete: %.1fms pages=%d bytes=%d index=%d" % (
             elapsed_us / 1000,
