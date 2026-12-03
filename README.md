@@ -223,7 +223,7 @@ The main source is organized approximately as follows:
 - A first-time full-book index still takes time on large TXT files. The persistent page-offset cache uses format version 2 and stores a CRC32 fingerprint of the complete TXT content. On each book open, the file is streamed in 512-byte blocks to validate content before a cache hit is accepted; this detects same-name/same-size edits even when modification time is unavailable. The added checksum time and same-size content-change invalidation still require physical verification. Interrupted-write recovery remains unverified.
 - The total page count is temporarily shown as unknown while background indexing is in progress.
 - LF, CRLF, and CR line-ending combinations have not all been independently verified.
-- The current payload-based CRC state format and A/B state-file recovery should continue to be monitored; do not delete `reader_a.json` or `reader_b.json`.
+- The current payload-based CRC state format and A/B state-file recovery should continue to be monitored; do not delete `reader_a.json` or `reader_b.json`.\n- Cache format v2 same-name/same-size content validation, malformed-cache rebuild, interrupted-write recovery, and subsequent cache reuse have now been physically exercised by the user; see the hardware acceptance table.
 - Chapter detection is heuristic and may miss headings or classify ordinary lines beginning with configured prefixes.
 - Long filenames and chapter headings may exceed the 128-pixel display width; horizontal scrolling is not implemented.
 - The font fallback uses the OLED built-in text renderer and cannot correctly display Chinese.
@@ -257,7 +257,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | Background indexing: immediate display, navigation during indexing, final page count and full-index navigation | PASS |
 | Persistent page-offset cache (first build and second-open reuse) | PASS — first build saved 858 offsets; after editing the TXT, the rebuilt 857-page cache was loaded after reboot without starting a background scan |
 | Persistent cache invalidation after TXT size changes | PASS — edited test book rebuilt from 858 to 857 pages |
-| Same-name/same-size content replacement with cache format v2 full-file CRC32, malformed-cache rebuild, interrupted-write recovery | Pending physical verification of cache format v2 |
+| Same-name/same-size content replacement with cache format v2 full-file CRC32 | PASS — CRC changed from `c7b34eb6` to `64f1ba21` with filename and size unchanged; old cache was not reused and 857 pages were rebuilt |\n| Malformed cache recovery and interrupted-write recovery | PASS for observed recovery result — both cases rebuilt 857 pages and saved a valid cache; exact internal rejection branch was not separately logged |
 | Different line-ending formats (LF/CRLF/CR) | Not fully tested |
 | Switching books while an earlier background index is still running | Not yet verified |
 | Full-index allocation failure / sparse-index fallback | Not yet verified |
@@ -467,6 +467,27 @@ The current `main.py` adds a disk cache without replacing or rewriting the accep
 - Full indexes only are persisted. If RAM allocation falls back to sparse checkpoints, no incomplete cache is written.
 
 **PASS — first-build cache save and second-open cache reuse confirmed on the physical Pico.** The initial build's unsupported MicroPython `array.tobytes()` / `frombytes()` methods were replaced with explicit little-endian 32-bit `struct.pack` / `struct.unpack_from` operations. The first corrected run reported a normal cache miss, completed the unchanged background index at 858 pages / 858 entries, and saved `pages=858 bytes=91644`. On the next soft reboot and open of the same TXT, the device reported `persistent cache hit: pages=858 bytes=91644`; no background-index-start message appeared. The cache-hit open reported `open_book` total 274.0ms and `restore_and_scan_start` 45.9ms. This verifies persistence across reboot and successful reuse without rescanning. **Additional hardware result — changed file size invalidation PASS.** The user edited a small part of the same TXT, changing its size from 91,644 bytes to 91,552 bytes. On the next open the reader started the background index instead of reporting a cache hit, completed at 857 pages / 857 entries, and saved a new cache for 91,552 bytes. This confirms that a size-changed book does not reuse the old cache. The run took 118,106.1ms; it reported 4,862 slices, average slice 3.99ms, and maximum slice 191.34ms. The unusually long maximum slice is an outlier well above the 4ms target and should be investigated separately; it does not change the successful completion/save result. **Still pending:** same-name/same-size content replacement, malformed/CRC-invalid cache rebuild, interrupted-write recovery, and physical navigation/page-content regression checks after a cache hit. Do not mark these edge cases PASS until tested.
+
+## 13.4. Phase 4 — startup and page-render performance (2026-12-04)
+
+The next optimization phase starts from the physically tested cache-v2 build. The latest user-reported cache-hit measurements are:
+
+| Metric | Current Pico baseline |
+|---|---:|
+| Full TXT CRC32 pass | 108.2–109.2ms |
+| CRC32 block size before this phase | 512 bytes |
+| Cache-hit `open_book` total | 406.1–412.0ms |
+| First-page render | 237.0–237.7ms |
+| Program-to-reader | 571.4–582.5ms |
+| Cache result | 857 pages, 91,552 bytes; no background re-index |
+
+This phase makes two narrowly scoped changes for measurement:
+- Increase the streaming CRC32 read block from 512 to 1,024 bytes. CRC32 is still calculated over every source byte, preserving same-name/same-size edit detection; only the bounded read size changes.
+- Add sampled `show_page` timing for page read/cache, drawing, OLED transfer, and grouped garbage collection. It reports the first three page renders and then every tenth render to limit serial-log overhead.
+
+No pagination rules, UTF-8 handling, punctuation wrapping, paragraph indentation, page offsets, persistent-cache format, GP14/GP15 behavior, 20ms main-loop sleep, OLED/SPI settings, font, standby behavior, or reader-state files are changed.
+
+**Hardware status:** code committed; the 1,024-byte CRC timing and page-render breakdown require physical measurement before any performance gain is claimed. Use the new `[TIMING] show_page` lines to identify whether page-read, font drawing, or OLED transfer dominates. Compare the CRC value against the known unchanged book fingerprint `64f1ba21`.
 
 ## 14. Relevant GitHub links
 
