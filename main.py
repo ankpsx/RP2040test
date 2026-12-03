@@ -85,7 +85,7 @@ CHAPTER_PREFIXES = (
 
 spi = SPI(
     0,
-    baudrate=1000000,
+    baudrate=4000000,
     polarity=0,
     phase=0,
     sck=Pin(18),
