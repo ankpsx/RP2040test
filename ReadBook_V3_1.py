@@ -127,6 +127,7 @@ file_size = 0
 page_offset = 0
 next_offset = 0
 page_number = 1
+total_pages = 1
 saved_page_number = 1
 has_more = False
 
@@ -705,18 +706,10 @@ def show_page():
 
     clear_screen()
 
-    # 顶部书名
-    title = current_file
-
-    if len(title) > 12:
-        title = title[:12]
-
-    draw_text(title, 0, 0)
-
-    # 页码
+    # 顶部只显示当前页数 / 总页数，不显示书名
     draw_text(
-        "P%03d" % page_number,
-        88,
+        "P%d/%d" % (page_number, total_pages),
+        0,
         0
     )
 
@@ -776,10 +769,32 @@ def update_reading_history():
 # 15. 打开书籍
 # ============================================================
 
+def count_book_pages():
+    # 使用与实际阅读相同的分页规则，准确统计总页数。
+    # 统计时不使用页面缓存，避免占用额外 RAM。
+    total = 0
+    pos = 0
+
+    while pos < file_size:
+        rows, next_pos, more = _read_page_uncached(pos)
+
+        if next_pos <= pos:
+            break
+
+        total += 1
+        pos = next_pos
+
+        if not more:
+            break
+
+    return max(1, total)
+
+
 def open_book(name, offset=0, page=1):
 
     global current_file
     global file_size
+    global total_pages
     global page_offset
     global next_offset
     global page_number
@@ -808,6 +823,8 @@ def open_book(name, offset=0, page=1):
     current_file = name
 
     file_size = size
+    total_pages = count_book_pages()
+    clear_page_cache()
 
     if offset < 0 or offset >= size:
         offset = 0
