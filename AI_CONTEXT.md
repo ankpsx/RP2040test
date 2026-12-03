@@ -1,6 +1,6 @@
 # RP2040 FusionPixel TXT Reader V3.1 — AI Project Context
 
-> Purpose: This document is a machine-readable project guide for AI assistants and developers. It describes the implementation in `ReadBook_V3_1.py` on branch `feature/readbook-v3-1-stability`.
+> Purpose: This document is a machine-readable project guide for AI assistants and developers. It describes the current implementation in `ReadBook_V3_1.py` on the `main` branch.
 > Source of truth: the Python source code. If this document and the source disagree, inspect the source and update this document.
 
 ## 1. Project overview
@@ -81,10 +81,10 @@ The main menu contains:
 - Automatic sleep timeout options: Off, 1, 3, 5, 10, 15, or 30 minutes.
 - Default is 5 minutes. The setting is persisted in the A/B state files; older state files without this field default to 5 minutes.
 - Any physical button transition on GP14 or GP15 resets the inactivity timer. Automatic page turns do not reset it.
-- When the timeout expires, the reader saves its state, sends the SH1106 display-off command, and enters a USB-compatible timed light-sleep loop.
-- The loop uses `machine.idle()`, which gates the CPU while leaving peripherals and USB clock operational. USB CDC interrupts can continue to be serviced while the reader waits.
-- GP14 and GP15 use temporary falling-edge `Pin.irq` handlers to wake the loop immediately. The callback only sets a flag; normal program flow then removes the temporary IRQ handlers, waits for the wake button to be released, re-enables the OLED, and redraws the current screen.
-- This replaces RP2040 DORMANT mode and timed `lightsleep`. It prioritizes USB CDC responsiveness over maximum power saving: CPU idle should reduce active CPU power, but power consumption will be higher than dormant sleep and must be measured. It is not a physical power disconnect.
+- When the timeout expires, the reader saves its state, turns off the SH1106 OLED, and enters USB-compatible polling standby.
+- Standby polls GP14/GP15 every 20 ms using `time.sleep_ms(20)`. It does not call `machine.idle()`, `lightsleep()`, or `dormant`, and does not install temporary GPIO IRQ handlers.
+- USB and CPU remain running. This prioritizes USB CDC/Thonny communication stability over low power; it is not hardware deep sleep.
+- On wake, the reader waits for button release, resets key-scanner state, restores the OLED and current screen, then executes the wake button's normal action (GP14 previous, GP15 next, both buttons short-combo).
 
 - File picker browses discovered TXT files.
 - Bookmark storage limit: 3 entries. A bookmark stores filename, byte offset, and page number.
@@ -163,7 +163,7 @@ Save behavior:
 | `SAVE_EVERY_PAGES` | 5 | Save after this many page changes |
 | `COMBO_LONG_MS` | 900 ms | Two-button long-press threshold |
 | `DEBOUNCE_MS` | 35 ms | Button debounce interval |
-| `SLEEP_OPTIONS` | `[0, 1, 3, 5, 10, 15, 30]` minutes | Automatic dormant-sleep timeout choices |
+| `SLEEP_OPTIONS` | `[0, 1, 3, 5, 10, 15, 30]` minutes | Automatic standby timeout choices |
 | `DEFAULT_SLEEP_INDEX` | 3 | Default timeout is 5 minutes |
 | `REPEAT_DELAY` | 450 ms | Single-button repeat start delay |
 | `REPEAT_INTERVAL` | 180 ms | Single-button repeat interval |
@@ -202,7 +202,7 @@ These items must not be described as verified until tested on the actual Pico:
 8. Page counting scans the whole book and can be slow for large files.
 9. The font fallback path uses the OLED's built-in text drawing and cannot correctly render Chinese.
 10. The current page cache and free-RAM thresholds are approximate; very large books and long sessions require real-device testing.
-11. **Previous dormant sleep passed the OLED and GPIO wake acceptance test on 2026-12-04, but USB CDC did not pass.** After waking from automatic dormant sleep, the user reported that Thonny could no longer communicate; unplugging and reconnecting USB restored the COM port. The source was first changed to timed light sleep; the user's test showed USB communication returned automatically but only after about 10 seconds. The current source now uses `machine.idle()` while waiting for GP14/GP15 IRQs, to keep USB and peripheral clocks running continuously. This latest idle-based change is committed but is NOT yet physically validated. Test automatic sleep, GP14/GP15 wake, OLED/page restoration, and immediate Thonny communication without unplugging USB.
+11. **Historical dormant/idle sleep implementations failed USB CDC acceptance.** Dormant sleep required USB reconnect; timed light sleep restored communication only after about 10 seconds; the `machine.idle()` attempt also failed. The current and physically accepted implementation is OLED-off ordinary polling standby (see the 2026-12-04 acceptance record below).
 12. Measure actual battery current during dormant sleep; OLED display-off does not disconnect OLED VCC or the Pico board regulator.
 
 ## 8.1 Physical hardware acceptance record — 2026-12-04
@@ -231,16 +231,16 @@ Entering dormant sleep; press GP14 or GP15 to wake.
 
 The user initially reported no additional Thonny Shell output after wake. This did not indicate that the MCU failed to wake: the OLED, reading position, and both buttons resumed. Subsequent troubleshooting clarified that USB CDC communication itself did not recover until the USB cable was unplugged and reconnected.
 
-This historical test validates the user-visible dormant-sleep and resume flow only. USB CDC communication did not recover after wake until the user unplugged and reconnected USB. The current source replaces dormant sleep with timed light sleep intended to preserve USB CDC; that change requires a new physical test. No actual sleep-current measurement has been made.
+This historical test validates the user-visible dormant-sleep and resume flow only; USB CDC did not recover until USB was reconnected. It was superseded by the OLED-off ordinary polling standby documented below, which the user subsequently tested successfully. No actual sleep-current measurement has been made.
 
 ## 9. Development and update rules for AI assistants
 
 - Repository: `ankpsx/RP2040test`.
-- Active development branch: `feature/readbook-v3-1-stability`.
+- Active development branch: `main` (V3.1 stability branch has been merged).
 - Main file: `ReadBook_V3_1.py`.
 - Before modifying the main program, fetch the latest branch version and current blob SHA. Update sequentially using that latest SHA; do not issue parallel writes to the same path.
 - Preserve the user's existing hardware wiring and the selected `FusionPixel_12.bmf` font unless the user explicitly requests a change.
-- Do not overwrite the older `ReadBook.py` unless explicitly requested.
+- `ReadBook.py` is the retired legacy reader and has been removed; use `ReadBook_V3_1.py` as the only reader program.
 - Do not delete or reset `reader_a.json` or `reader_b.json`; they contain user data.
 - Make narrowly scoped changes, then inspect the updated source and report exactly what changed.
 - Distinguish code committed to GitHub from code tested on physical hardware. Never claim physical validation unless the user reports it or a real device test is available.
@@ -248,9 +248,9 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 
 ## 10. Relevant GitHub source links
 
-- Main program: https://github.com/ankpsx/RP2040test/blob/feature/readbook-v3-1-stability/ReadBook_V3_1.py
-- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/feature/readbook-v3-1-stability/ReadBook_V3_1.py
-- This document: https://github.com/ankpsx/RP2040test/blob/feature/readbook-v3-1-stability/AI_CONTEXT.md
+- Main program: https://github.com/ankpsx/RP2040test/blob/main/ReadBook_V3_1.py
+- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main/ReadBook_V3_1.py
+- This document: https://github.com/ankpsx/RP2040test/blob/main/AI_CONTEXT.md
 
 
 ## 2026-12-04 USB CDC 自动休眠验收更新
