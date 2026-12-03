@@ -219,7 +219,7 @@ The main source is organized approximately as follows:
 
 ## 8. Known limitations
 
-- Full-book page indexing still takes significant time on large TXT files. The current 91,644-byte test book (858 pages) takes about 116.7 seconds to finish background indexing.
+- Full-book page indexing still takes time on large TXT files. The latest index-only parser run on the 91,644-byte test book (858 pages) completed in 29.8 seconds while the user operated page buttons; the earlier 116.7-second result is the no-interaction reference from the previous parser.
 - The total page count is temporarily shown as unknown while background indexing is in progress.
 - LF, CRLF, and CR line-ending combinations have not all been independently verified.
 - The current payload-based CRC state format and A/B state-file recovery should continue to be monitored; do not delete `reader_a.json` or `reader_b.json`.
@@ -289,11 +289,11 @@ Measurements from the user's Raspberry Pi Pico RP2040 using the same 91,644-byte
 | First page rendering | 275.5ms |
 | `open_book` total | 291.8ms |
 | `program_to_reader` | 458.7ms |
-| Background full indexing | 116,684ms (about 116.7s) |
+| Background full indexing | Latest: 29,814.7ms with button use; earlier no-interaction reference: 116,684ms |
 | Final page count | 858 |
 | Page-offset index entries | 858 |
 
-The background-index design reduced the time before the reading page appears from about 17.6 seconds to about 0.292 seconds for this test file. The remaining performance target is the background index completion time; do not sacrifice input responsiveness or already accepted navigation behavior to improve it.
+The background-index design reduced the time before the reading page appears from about 17.6 seconds to about 0.292 seconds for this test file. The latest 29.8-second index run included button operation and is not a clean no-input comparison. The remaining performance target is index completion time; do not sacrifice input responsiveness or accepted navigation behavior.
 
 ## 12. Next performance optimization roadmap (read before continuing)
 
@@ -371,7 +371,7 @@ The background index now calls `_read_page_uncached(..., build_rows=False)`. Thi
 
 This is a narrowly scoped allocation-reduction optimization. It does not batch multiple pages, change the main-loop delay, alter button priority, or change index data structures. It still decodes characters one at a time; buffered UTF-8 scanning is a possible later experiment only after this version is physically validated.
 
-**Hardware status:** committed; pending Pico physical acceptance. Verify the final page count and all 858 offsets against the normal reader, including Chinese punctuation, paragraph indentation, blank lines, and LF/CRLF/CR cases where available. Recheck forward/backward navigation both during and after indexing. Record new `parse`, `avg_parse`, `max_parse`, `max_step`, and wall-clock results. Do not mark PASS until the user confirms the physical test.
+**Hardware status:** partially verified on Pico. The latest run completed with `pages=858` and `index=858`; parser time was 11,989.8ms, average/max page parse was 13.97ms / 28.58ms, and wall time was 29,814.7ms. Compared with the earlier button-use diagnostic run, parser cumulative time and average parse time decreased by about 22.2%, while wall time decreased by about 24.0%; because both runs included user button activity, this is an observed comparison rather than a controlled benchmark. The user has not yet confirmed a full pagination/layout regression check for the index-only mode. Keep this optimization pending full physical acceptance until punctuation boundaries, paragraph indentation, blank-line handling, available line-ending cases, and forward/backward navigation during and after indexing are checked.
 
 ## 14. Relevant GitHub links
 
