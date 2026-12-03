@@ -470,6 +470,19 @@ The current `main.py` adds a disk cache without replacing or rewriting the accep
 
 **PASS — first-build cache save and second-open cache reuse confirmed on the physical Pico.** The initial build's unsupported MicroPython `array.tobytes()` / `frombytes()` methods were replaced with explicit little-endian 32-bit `struct.pack` / `struct.unpack_from` operations. The first corrected run reported a normal cache miss, completed the unchanged background index at 858 pages / 858 entries, and saved `pages=858 bytes=91644`. On the next soft reboot and open of the same TXT, the device reported `persistent cache hit: pages=858 bytes=91644`; no background-index-start message appeared. The cache-hit open reported `open_book` total 274.0ms and `restore_and_scan_start` 45.9ms. This verifies persistence across reboot and successful reuse without rescanning. **Additional hardware result — changed file size invalidation PASS.** The user edited a small part of the same TXT, changing its size from 91,644 bytes to 91,552 bytes. On the next open the reader started the background index instead of reporting a cache hit, completed at 857 pages / 857 entries, and saved a new cache for 91,552 bytes. This confirms that a size-changed book does not reuse the old cache. The run took 118,106.1ms; it reported 4,862 slices, average slice 3.99ms, and maximum slice 191.34ms. The unusually long maximum slice is an outlier well above the 4ms target and should be investigated separately; it does not change the successful completion/save result. **Updated physical verification (2026-12-04):** same-name/same-size content replacement, malformed-cache recovery, interrupted-write recovery, and subsequent cache reuse were all reported working by the user. The exact internal CRC-rejection branch is not separately logged, so only the observed recovery behavior is marked PASS.
 
+## 13.5. Phase 4.1 — bounded glyph bitmap cache (2026-12-04)
+
+The user's first physical profiling run identified the dominant page-render cost:
+- CRC32: 87.2ms after increasing streaming reads from 512 to 1,024 bytes.
+- Page read: 26.9–31.0ms.
+- Font/body drawing: 182.6–221.0ms.
+- OLED transfer: 6.4–7.2ms.
+- Total page render: 216.4–259.0ms.
+
+A bounded 64-entry FIFO glyph bitmap cache was added to `ufont.py`. Repeated characters now reuse their already-read bitmap and avoid repeated BMF binary-search seeks and bitmap file reads. The cache stores at most 64 glyphs (24 bytes per glyph for the current 12px BMF, plus Python container overhead). Eviction is FIFO to avoid maintaining recency order on every glyph hit.
+
+This change does not alter glyph bitmap data, BMF file format, character mapping, scaling, half-width spacing, line wrapping, page layout, OLED transfer, page indexing, cache format, or reader-state files. It is an optimization experiment and is **not yet hardware PASS**. Compare repeated page-render timings and verify Chinese/English/punctuation appearance, forward/backward navigation, and free RAM on the Pico before retaining further changes.
+
 ## 13.4. Phase 4 — startup and page-render performance (2026-12-04)
 
 The next optimization phase starts from the physically tested cache-v2 build. The latest user-reported cache-hit measurements are:
