@@ -1,7 +1,31 @@
-# RP2040 FusionPixel TXT Reader V3.1 — AI Project Context
+# RP2040 FusionPixel TXT Reader V3.1 — README
 
-> Purpose: This document is a machine-readable project guide for AI assistants and developers. It describes the current implementation in `ReadBook_V3_1.py` on the `main` branch.
-> Source of truth: the Python source code. If this document and the source disagree, inspect the source and update this document.
+> 本目录是可直接部署到 Raspberry Pi Pico RP2040 的 MicroPython 运行文件包，同时记录程序功能、硬件接线、状态保存和实机验收情况。
+> 复制本目录内的四个运行文件到 Pico 根目录即可；Pico 会自动执行根目录的 `main.py`。
+> Source of truth: 本目录中的 `main.py`、`sh1106.py`、`ufont.py` 与 `FusionPixel_12.bmf`。如文档与代码不一致，以代码为准并更新本文档。
+
+## 0. Pico 部署与自动启动
+
+本目录就是复制到 Pico 的运行包。请将以下四个文件直接复制到 Pico 的根目录，不要把整个 `main` 文件夹嵌套复制：
+
+```text
+Pico/
+├── main.py
+├── sh1106.py
+├── ufont.py
+├── FusionPixel_12.bmf
+├── your_book.txt
+├── reader_a.json       # 程序运行后自动创建
+├── reader_b.json       # 程序运行后自动创建
+└── reader_tmp.json     # 保存状态时临时使用
+```
+
+- `main.py` 是 MicroPython 的自动启动入口；Pico 上电或软重启时会自动执行它。
+- `sh1106.py` 是 OLED 驱动，`ufont.py` 是字库渲染模块，`FusionPixel_12.bmf` 是中文字体文件；四个文件必须放在 Pico 根目录同一级。
+- UTF-8 编码的 `.txt` 小说也放在 Pico 根目录，阅读器会自动扫描。
+- `reader_a.json`、`reader_b.json` 保存阅读进度、书签、历史和设置。更新程序时不要删除这两个文件。
+- `tools/` 中的 BDF 字体源文件和转换脚本仅用于开发，不需要复制到 Pico。
+- 本目录中的 `README.md` 是说明文档，不需要复制到 Pico。
 
 ## 1. Project overview
 
@@ -9,7 +33,7 @@
 - Runtime: MicroPython v1.29.0.
 - Display: 128x64 SH1106 SPI OLED, rotated 180 degrees.
 - Font: `FusionPixel_12.bmf`, loaded through `ufont.BMFont`.
-- Main program: `ReadBook_V3_1.py`.
+- Main program: `main.py`.
 - Display driver: `sh1106.py`.
 - Font renderer: `ufont.py`.
 - Font file: `FusionPixel_12.bmf`.
@@ -237,10 +261,10 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 
 - Repository: `ankpsx/RP2040test`.
 - Active development branch: `main` (V3.1 stability branch has been merged).
-- Main file: `ReadBook_V3_1.py`.
+- Main file: `main.py`.
 - Before modifying the main program, fetch the latest branch version and current blob SHA. Update sequentially using that latest SHA; do not issue parallel writes to the same path.
 - Preserve the user's existing hardware wiring and the selected `FusionPixel_12.bmf` font unless the user explicitly requests a change.
-- `ReadBook.py` is the retired legacy reader and has been removed; use `ReadBook_V3_1.py` as the only reader program.
+- `ReadBook.py` is the retired legacy reader and has been removed; use `main.py` as the only reader program.
 - Do not delete or reset `reader_a.json` or `reader_b.json`; they contain user data.
 - Make narrowly scoped changes, then inspect the updated source and report exactly what changed.
 - Distinguish code committed to GitHub from code tested on physical hardware. Never claim physical validation unless the user reports it or a real device test is available.
@@ -248,9 +272,9 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 
 ## 10. Relevant GitHub source links
 
-- Main program: https://github.com/ankpsx/RP2040test/blob/main/ReadBook_V3_1.py
-- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main/ReadBook_V3_1.py
-- This document: https://github.com/ankpsx/RP2040test/blob/main/AI_CONTEXT.md
+- Main program: https://github.com/ankpsx/RP2040test/blob/main/main/main.py
+- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main/main/main.py
+- This document: https://github.com/ankpsx/RP2040test/blob/main/main/README.md
 
 
 ## 2026-12-04 USB CDC 自动休眠验收更新
@@ -270,7 +294,7 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 
 
 ## 2026-12-04 USB 兼容待机最终实机验收 — PASS
-用户已使用最新 `ReadBook_V3_1.py` 在 Raspberry Pi Pico RP2040 上完成实机测试，并确认本次更新的所有功能正常。
+用户已使用最新 `main.py` 在 Raspberry Pi Pico RP2040 上完成实机测试，并确认本次更新的所有功能正常。
 
 | 验收项目 | 结果 |
 |---|---|
@@ -283,7 +307,7 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 
 最终采用 OLED 关闭、CPU/USB 保持运行的普通轮询待机；不使用 `machine.idle()`、`lightsleep()` 或 `dormant`。唤醒按键会在屏幕恢复后执行对应的正常按键动作。该方案优先保证 USB CDC 稳定性，不属于低功耗硬件深度休眠。
 
-此记录来自用户实际硬件验收反馈。后续维护应以当前已通过验收的 `ReadBook_V3_1.py` 为基准，不要恢复此前 USB CDC 失联的 idle/dormant 待机实现。
+此记录来自用户实际硬件验收反馈。后续维护应以当前已通过验收的 `main.py` 为基准，不要恢复此前 USB CDC 失联的 idle/dormant 待机实现。
 
 
 ## 2026-12-04 对 USB/按键验收结果的进一步澄清（以此条为准）
@@ -293,3 +317,16 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 - Ctrl+C 中断了 MicroPython 阅读器主循环；出现 `>>>` 后程序已经停止运行，因此再按 GP14/GP15 不会翻页，这是预期行为，不应判定为按键故障。
 - 若要恢复阅读器按键操作，需在 Thonny 重新运行程序（Run/F5）。
 - 正确验收顺序：先在程序运行状态下验证自动待机、GP14/GP15 唤醒及翻页；最后按 Ctrl+C 单独验证 USB CDC/REPL 可恢复。不要在 Ctrl+C 已停止程序后要求按键继续翻页。
+
+
+## 11. 当前 Pico 部署包文件清单
+
+| 文件 | 用途 | 是否复制到 Pico |
+|---|---|---|
+| `main.py` | 阅读器主程序和自动启动入口 | 是 |
+| `sh1106.py` | SH1106 OLED 驱动 | 是 |
+| `ufont.py` | BMF 字体渲染器 | 是 |
+| `FusionPixel_12.bmf` | Fusion Pixel 12px 字库 | 是 |
+| `README.md` | 本目录说明文档 | 否 |
+
+仓库根目录保留的旧开发入口文件不属于本部署包。日常部署请以本目录的四个运行文件为准。
