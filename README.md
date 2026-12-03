@@ -77,8 +77,8 @@ Buttons use internal pull-up resistors. A pressed button reads low.
 
 - GP14: previous page while reading.
 - GP15: next page while reading.
-- Maintains a short in-RAM page-offset history (maximum 32 entries) to support previous-page navigation.
-- Builds a file-offset checkpoint every 32 pages while counting pages. If the in-RAM history is exhausted, previous-page navigation scans forward from the nearest earlier checkpoint and rebuilds a batch of page offsets, rather than rescanning separately for every previous-page press.
+- Builds a compact page-offset index while counting pages at book-open time. GP14 uses binary search in this index to find the preceding page directly, without rescanning and re-parsing earlier pages.
+- Keeps a short in-RAM page-offset history (maximum 32 entries) for forward navigation and as a low-memory fallback. If allocating the full index fails, the reader falls back to sparse checkpoints every 32 pages.
 - The first-page boundary is enforced: pressing GP14 at P1 keeps the reader at byte offset 0, resets page history, and redraws the actual first page.
 - Supports direct page-number navigation through the Go To Page menu.
 - Total pages are counted by scanning the file with the reader's page-splitting logic. This can take time for large books.
@@ -169,7 +169,7 @@ Save behavior:
 - Page cache limit: 8 pages.
 - Cache logic attempts to keep at least approximately 30 KB free RAM and shrinks the cache toward a minimum of 3 pages when memory is low.
 - Avoids running garbage collection after every page render; it performs a grouped collection once per 16 rendered pages, while retaining low-memory cache-reduction safeguards.
-- Does not build a complete per-page index for the book; it stores sparse file-offset checkpoints every 32 pages.
+- Builds a compact unsigned-integer offset index with one 32-bit file offset per page. This uses approximately 4 bytes per page, in addition to normal reader memory. If index growth raises `MemoryError`, the full index is discarded and the reader retains sparse 32-page checkpoints as a fallback.
 - Chapter list limit: 20; bookmarks limit: 3; history limit: 5.
 - These are best-effort low-memory safeguards, not a guarantee that every very large file will fit or run without memory pressure.
 
@@ -185,7 +185,7 @@ Save behavior:
 | `MAX_FILES` | 30 | Maximum TXT files listed |
 | `PAGE_CACHE_LIMIT` | 8 | Maximum cached pages |
 | `CACHE_MIN_FREE` | 30000 | Approximate free-RAM threshold |
-| `PAGE_CHECKPOINT_INTERVAL` | 32 pages | Interval between sparse page-offset checkpoints |
+| `PAGE_CHECKPOINT_INTERVAL` | 32 pages | Interval between sparse fallback page-offset checkpoints |
 | `page_render_count` | 16 pages | Grouped garbage-collection interval |
 | SPI baud rate | 4,000,000 Hz | OLED SPI communication clock |
 | `SAVE_INTERVAL` | 10000 ms | Periodic save interval |
@@ -382,3 +382,34 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 - README 应记录修改日期、涉及文件、行为变化、关键参数、原因及验收状态。
 - 修改程序后先核对源码，再核对 README；两者描述必须一致。
 - 未经用户实机确认的功能只能标记为“待实机验收”，不能写成 PASS。
+
+
+## 2026-12-04 GP14 上一页进一步提速：紧凑页偏移索引
+
+用户实机反馈：此前 GP14 上一页速度仍明显慢于 GP15 下一页。复查发现，上一版“批量恢复历史”的合并/裁剪策略不可靠；并且 GP14 在历史不足时仍需重新读取、解析文本页，天然比 GP15 直接使用 `next_offset` 慢。
+
+### 本次代码修改
+- `main.py` 新增 MicroPython 内置 `array` 模块的紧凑整数数组。
+- 打开书籍时，`count_book_pages()` 在原本统计总页数的同一次扫描中，同步记录每一页的文件起始偏移；不额外重复扫描整本书。
+- 新增 `find_page_index()`，通过二分查找当前页在偏移索引中的位置。
+- GP14 上一页在索引可用时，直接读取前一页的文件偏移，避免调用 `_read_page_uncached()` 逐页扫描。
+- 每次 GP14 定位后重置短期页面历史；GP15 随后仍可通过当前页的 `next_offset` 正常向后翻页。
+- 打开书籍时根据文件偏移校准页码，避免从书签或章节偏移打开时页码与实际位置不一致。
+- 保留第一页边界保护、SPI 4MHz、GP15 下一页原有前进逻辑及已有缓存策略。
+
+### 内存占用与后备机制
+- 页偏移索引使用 `array("I")`，每页约占 4 字节。例如 300 页约 1.2KB，1000 页约 4KB（不含少量数组对象开销）。
+- 如果构建索引时发生 `MemoryError`，程序会放弃完整索引，保留每 32 页一个的稀疏检查点，并使用原有扫描后备路径，避免因为索引分配失败而无法打开书籍。
+- 完整索引在打开书籍时建立；打开大文件时仍需执行原有全书页数统计扫描，启动等待时间不会因此消失。本次主要改善阅读过程中的 GP14 上一页定位速度。
+
+### 本次验收状态
+| 项目 | 状态 |
+|---|---|
+| GP14 使用完整偏移索引二分定位 | 已提交 GitHub，待 Pico 实机验证 |
+| GP14 不再逐页扫描定位上一页 | 源码路径已核对 |
+| GP15 下一页行为 | 未改变，需回归测试 |
+| P1 边界保护 | 保留此前已通过的实机修复 |
+| 长篇 TXT 的索引内存占用及 MemoryError 后备路径 | 待实机验证 |
+
+建议实机重点测试：打开一本数百页的 TXT，从中后段连续按住 GP14，比较与 GP15 的速度；连续向前翻过 32 页、回到 P1，再按 GP15，确认页码和正文都连续正确。打开书籍时若出现内存不足或启动异常，请提供 Thonny Shell 完整输出。
+
