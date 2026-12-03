@@ -202,6 +202,36 @@ class BMFont:
         self._glyph_cache_order.append(word_code)
         return bitmap
 
+    def _blit_mono_glyph_to_line(self, bitmap_data, relative_x):
+        """按 MONO_HLSB 位序把 12x12 字形覆盖到 128px 行缓冲区。
+
+        与 FrameBuffer.blit 的默认 key=-1 语义一致：目标字形区域内的
+        0 和 1 都会覆盖旧像素，不能简单使用 OR，否则半角字符重叠区会残留。
+        """
+        dst = self._line_buffer
+        dst_byte = relative_x >> 3
+        bit_shift = relative_x & 7
+        visible_width = 128 - relative_x
+        if visible_width > 12:
+            visible_width = 12
+
+        # 仅覆盖屏幕可见的字形位；移位后最多跨越三个目标字节。
+        visible_mask = ((1 << visible_width) - 1) << bit_shift
+
+        for row in range(12):
+            src_offset = row << 1
+            src_bits = bitmap_data[src_offset] | (bitmap_data[src_offset + 1] << 8)
+            shifted_bits = src_bits << bit_shift
+            dst_offset = (row << 4) + dst_byte
+
+            for byte_index in range(3):
+                byte_mask = (visible_mask >> (byte_index << 3)) & 0xff
+                if byte_mask:
+                    index = dst_offset + byte_index
+                    old_value = dst[index]
+                    new_value = (shifted_bits >> (byte_index << 3)) & 0xff
+                    dst[index] = (old_value & (~byte_mask & 0xff)) | (new_value & byte_mask)
+
     def _flush_mono_line(self, display, has_glyph, origin_x, line_y, line_width):
         if has_glyph and line_width > 0:
             # Keep the backing stride at 128 pixels while limiting the visible
@@ -303,11 +333,11 @@ class BMFont:
                     continue
 
                 bitmap_data = self.get_bitmap(ch)
-                self._render_buffer[:] = bitmap_data
 
-                # 所有字形先组合到同格式的行缓冲区。
+                # 直接把缓存字形的 MONO_HLSB 位图覆盖到行缓冲区，
+                # 避免逐字形复制到共享缓冲区并调用 FrameBuffer.blit。
                 relative_x = x - line_origin
-                self._line_fb.blit(self._render_fb, relative_x, 0)
+                self._blit_mono_glyph_to_line(bitmap_data, relative_x)
                 line_has_glyph = True
 
                 right = relative_x + font_size
