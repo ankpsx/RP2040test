@@ -579,49 +579,35 @@ def save_state():
 # 9. UTF-8 字符读取
 # ============================================================
 
-def read_utf8_char(f):
-
-    start = f.tell()
+def read_utf8_char(f, start):
 
     first = f.read(1)
 
     if not first:
-        return None, start
+        return None, start, start
 
     b0 = first[0]
 
     if b0 < 0x80:
-
         raw = first
-
     elif 0xC2 <= b0 <= 0xDF:
-
         raw = first + f.read(1)
-
     elif 0xE0 <= b0 <= 0xEF:
-
         raw = first + f.read(2)
-
     elif 0xF0 <= b0 <= 0xF4:
-
         raw = first + f.read(3)
-
     else:
+        return "?", start, start + 1
 
-        return "?", start
+    next_pos = start + len(raw)
 
     try:
-
         ch = raw.decode("utf-8")
-
         if len(ch) != 1:
-            return "?", start
-
-        return ch, start
-
+            return "?", start, next_pos
+        return ch, start, next_pos
     except:
-
-        return "?", start
+        return "?", start, next_pos
 
 
 # ============================================================
@@ -662,6 +648,7 @@ def _read_page_uncached(offset, file_handle=None):
             indent_next = True
 
         f.seek(offset)
+        read_pos = offset
 
         while len(rows) < PAGE_LINES:
 
@@ -678,7 +665,8 @@ def _read_page_uncached(offset, file_handle=None):
 
             while True:
 
-                ch, char_start = read_utf8_char(f)
+                ch, char_start, next_char_pos = read_utf8_char(f, read_pos)
+                read_pos = next_char_pos
 
                 if ch is None:
 
@@ -712,6 +700,7 @@ def _read_page_uncached(offset, file_handle=None):
                         # 把前一个字符留给下一行，
                         # 让标点和前一个字符保持在同一行
                         f.seek(last_char_start)
+                        read_pos = last_char_start
 
                         line = line[:-1]
 
@@ -720,6 +709,7 @@ def _read_page_uncached(offset, file_handle=None):
                     else:
 
                         f.seek(char_start)
+                        read_pos = char_start
 
                     break
 
@@ -743,7 +733,7 @@ def _read_page_uncached(offset, file_handle=None):
             if eof:
                 break
 
-        next_pos = f.tell()
+        next_pos = read_pos
 
     except Exception as e:
 
