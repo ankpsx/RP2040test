@@ -888,6 +888,7 @@ def count_book_pages():
     f = None
     open_us = 0
     scan_start_us = time.ticks_us()
+    scan_loop_start_us = scan_start_us
 
     try:
         open_start_us = time.ticks_us()
@@ -925,7 +926,7 @@ def count_book_pages():
         if f:
             f.close()
 
-    scan_us = time.ticks_diff(time.ticks_us(), scan_loop_start_us) if 'scan_loop_start_us' in locals() else 0
+    scan_us = time.ticks_diff(time.ticks_us(), scan_loop_start_us)
     total_us = time.ticks_diff(time.ticks_us(), scan_start_us)
     index_entries = len(page_offsets) if page_offsets is not None else 0
     print("[TIMING] page scan: open=%.1fms scan=%.1fms total=%.1fms pages=%d bytes=%d index=%d" % (
