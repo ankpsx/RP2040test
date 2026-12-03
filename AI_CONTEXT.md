@@ -284,3 +284,12 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 最终采用 OLED 关闭、CPU/USB 保持运行的普通轮询待机；不使用 `machine.idle()`、`lightsleep()` 或 `dormant`。唤醒按键会在屏幕恢复后执行对应的正常按键动作。该方案优先保证 USB CDC 稳定性，不属于低功耗硬件深度休眠。
 
 此记录来自用户实际硬件验收反馈。后续维护应以当前已通过验收的 `ReadBook_V3_1.py` 为基准，不要恢复此前 USB CDC 失联的 idle/dormant 待机实现。
+
+
+## 2026-12-04 对 USB/按键验收结果的进一步澄清（以此条为准）
+用户补充说明实际现象：
+- 阅读器程序仍在运行时，自动待机后按 GP14 或 GP15 唤醒，屏幕正常翻页。此项通过。
+- 随后在 Thonny 按 Ctrl+C，Shell 出现 `>>>`，无需拔插 USB。此项通过。
+- Ctrl+C 中断了 MicroPython 阅读器主循环；出现 `>>>` 后程序已经停止运行，因此再按 GP14/GP15 不会翻页，这是预期行为，不应判定为按键故障。
+- 若要恢复阅读器按键操作，需在 Thonny 重新运行程序（Run/F5）。
+- 正确验收顺序：先在程序运行状态下验证自动待机、GP14/GP15 唤醒及翻页；最后按 Ctrl+C 单独验证 USB CDC/REPL 可恢复。不要在 Ctrl+C 已停止程序后要求按键继续翻页。
