@@ -333,7 +333,27 @@ Reduce background index completion time while preserving immediate page display,
 - Mark changes as pending until the user confirms physical Pico testing.
 - Do not change wiring, SPI frequency, font assets, button timing, or accepted behavior without explicit authorization.
 
-## 13. Relevant GitHub links
+## 13. Phase 1 — background index timing diagnostics (2026-12-04)
+
+The current diagnostic build adds timing counters to `step_page_index_scan()`. It does not change the page parser, page boundaries, index data, button handling, or the main-loop delay.
+
+When the full background index completes, the serial console prints:
+
+- `parse`: cumulative time spent inside `_read_page_uncached()`.
+- `avg_parse` / `max_parse`: average and longest single-page parser time.
+- `write`: cumulative time spent appending page offsets and sparse checkpoints.
+- `active`: cumulative time spent inside background index step calls.
+- `other`: active time not accounted for by parser or index writes, including per-step bookkeeping and any page redraw triggered by page-number correction.
+- `wait`: elapsed wall-clock time minus measured active step time. This includes the main-loop 20ms sleep, time spent servicing other work, and pauses while buttons are held; it is an estimate, not pure scheduler overhead.
+- `avg_step` / `max_step`: average and longest complete index-step duration.
+
+All times are reported in milliseconds. The counters reset whenever a new book index scan starts. The diagnostics are observational only and must not be used to infer a performance improvement until measured on the Pico.
+
+**Hardware status:** code committed; awaiting physical Pico measurement. Compare the same 91,644-byte / 858-page TXT against the previous 116,684ms wall-clock baseline. Keep the raw Shell output for the next optimization decision.
+
+## 14. Relevant GitHub links
+
+
 
 - Repository: https://github.com/ankpsx/RP2040test
 - Main program: https://github.com/ankpsx/RP2040test/blob/main/main.py
