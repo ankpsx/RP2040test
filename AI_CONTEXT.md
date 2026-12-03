@@ -81,10 +81,10 @@ The main menu contains:
 - Automatic sleep timeout options: Off, 1, 3, 5, 10, 15, or 30 minutes.
 - Default is 5 minutes. The setting is persisted in the A/B state files; older state files without this field default to 5 minutes.
 - Any physical button transition on GP14 or GP15 resets the inactivity timer. Automatic page turns do not reset it.
-- When the timeout expires, the reader saves its state, sends the SH1106 display-off command, and enters RP2040 dormant mode.
-- GP14 or GP15 falling-edge activity wakes the RP2040. The program resumes after `machine.lightsleep()` without a full reboot, waits for the wake button to be released, re-enables the OLED, and redraws the current screen.
-- Wake-up requires the existing buttons to remain wired from GPIO to GND with internal pull-ups. The dormant wake interrupt is configured through RP2040 IO_BANK0 `DORMANT_WAKE_INTE1` register bits for GP14/GP15.
-- This is MCU dormant sleep plus OLED display-off, not a physical power disconnect. Board regulator, USB interface, and other attached hardware may still draw current.
+- When the timeout expires, the reader saves its state, sends the SH1106 display-off command, and enters a USB-compatible timed light-sleep loop.
+- The loop calls `machine.lightsleep(1000)` with a 1-second timeout. On RP2 MicroPython, the timed-sleep path can keep the USB clock enabled when the USB device is already configured by the host; this is intended to avoid the USB CDC disconnect observed after the previous no-argument dormant sleep.
+- GP14 and GP15 use temporary falling-edge `Pin.irq` handlers to wake the loop immediately. The callback only sets a flag; normal program flow then removes the temporary IRQ handlers, waits for the wake button to be released, re-enables the OLED, and redraws the current screen.
+- This replaces RP2040 DORMANT mode. It is a shallower, timed low-power sleep and may consume more current than dormant sleep. It is not a physical power disconnect; actual current must be measured. USB preservation depends on the host having configured the USB device before sleep.
 
 - File picker browses discovered TXT files.
 - Bookmark storage limit: 3 entries. A bookmark stores filename, byte offset, and page number.
@@ -202,12 +202,12 @@ These items must not be described as verified until tested on the actual Pico:
 8. Page counting scans the whole book and can be slow for large files.
 9. The font fallback path uses the OLED's built-in text drawing and cannot correctly render Chinese.
 10. The current page cache and free-RAM thresholds are approximate; very large books and long sessions require real-device testing.
-11. **Automatic dormant sleep and GPIO wake passed physical Pico acceptance on 2026-12-04.** The user confirmed that the configured inactivity timeout enters sleep, the OLED turns off, either GP14 or GP15 wakes the device, the OLED lights again, the reader returns to the pre-sleep page, and both buttons resume normal page navigation. Thonny Shell produced no new output after wake; this was recorded as an observation, not a failure. The successful wake/resume result is established by the OLED and button behavior. Re-run the complete hardware test after any future changes to sleep, wake registers, GPIO assignments, or button handling.
+11. **Previous dormant sleep passed the OLED and GPIO wake acceptance test on 2026-12-04, but USB CDC did not pass.** After waking from automatic dormant sleep, the user reported that Thonny could no longer communicate; unplugging and reconnecting USB restored the COM port. The current source therefore replaces dormant sleep with USB-compatible timed light sleep. This new implementation is committed but is NOT yet physically validated. Test automatic sleep, GP14/GP15 wake, OLED/page restoration, and Thonny communication without unplugging USB.
 12. Measure actual battery current during dormant sleep; OLED display-off does not disconnect OLED VCC or the Pico board regulator.
 
 ## 8.1 Physical hardware acceptance record — 2026-12-04
 
-The following V3.1 deep-sleep behaviors were explicitly confirmed by the user on a real Raspberry Pi Pico RP2040:
+The following V3.1 dormant-sleep behaviors were explicitly confirmed by the user on a real Raspberry Pi Pico RP2040 before the USB-compatibility change:
 
 | Test | Result |
 |---|---|
@@ -218,6 +218,7 @@ The following V3.1 deep-sleep behaviors were explicitly confirmed by the user on
 | OLED turns on after wake | PASS |
 | Reader resumes at the page shown before sleep | PASS |
 | GP14 and GP15 both navigate pages normally after wake | PASS |
+| Thonny USB CDC communication remains available after wake | FAIL (USB reconnect required) |
 
 Observed Thonny Shell output on entering sleep:
 
@@ -230,7 +231,7 @@ Entering dormant sleep; press GP14 or GP15 to wake.
 
 The user reported no additional Thonny Shell output after wake. Do not use the absence of a post-wake serial message as evidence of failed wake-up: the physical acceptance criteria above were met through display restoration, preserved reading position, and normal operation of both buttons.
 
-This test validates the user-visible dormant-sleep and resume flow. It does not measure actual sleep current or prove that the USB interface and all board peripherals are powered down.
+This historical test validates the user-visible dormant-sleep and resume flow only. USB CDC communication did not recover after wake until the user unplugged and reconnected USB. The current source replaces dormant sleep with timed light sleep intended to preserve USB CDC; that change requires a new physical test. No actual sleep-current measurement has been made.
 
 ## 9. Development and update rules for AI assistants
 
