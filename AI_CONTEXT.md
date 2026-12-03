@@ -136,7 +136,7 @@ Save behavior:
 - Reader also contains compatibility handling for earlier flat JSON state files, including legacy files without CRC.
 - Do not delete `reader_a.json` or `reader_b.json` during normal program updates: they may contain the user's reading progress and bookmarks.
 
-**Important validation status:** the new payload-based CRC implementation has been committed, but it has not yet been confirmed by a successful physical Pico save/reboot test. If `Save state error: State CRC verification failed` appears, capture the complete Thonny Shell output and inspect the exact temporary file contents and MicroPython filesystem behavior before making further assumptions.
+**Validation status:** The payload-based CRC implementation is present in the source. Historical tests reported `Save state error: State CRC verification failed`; this document does not claim that CRC save/reboot recovery has passed a fresh physical test. If the error reappears, capture the complete Thonny Shell output and inspect the exact temporary file contents and MicroPython filesystem behavior before changing the implementation.
 
 ## 5. Memory management
 
@@ -202,8 +202,35 @@ These items must not be described as verified until tested on the actual Pico:
 8. Page counting scans the whole book and can be slow for large files.
 9. The font fallback path uses the OLED's built-in text drawing and cannot correctly render Chinese.
 10. The current page cache and free-RAM thresholds are approximate; very large books and long sessions require real-device testing.
-11. Automatic dormant sleep and GPIO wake on GP14/GP15 have been committed but still require physical Pico validation. Confirm both buttons wake reliably, the OLED resumes, the current page is preserved, and the board does not immediately re-enter sleep.
+11. **Automatic dormant sleep and GPIO wake passed physical Pico acceptance on 2026-12-04.** The user confirmed that the configured inactivity timeout enters sleep, the OLED turns off, either GP14 or GP15 wakes the device, the OLED lights again, the reader returns to the pre-sleep page, and both buttons resume normal page navigation. Thonny Shell produced no new output after wake; this was recorded as an observation, not a failure. The successful wake/resume result is established by the OLED and button behavior. Re-run the complete hardware test after any future changes to sleep, wake registers, GPIO assignments, or button handling.
 12. Measure actual battery current during dormant sleep; OLED display-off does not disconnect OLED VCC or the Pico board regulator.
+
+## 8.1 Physical hardware acceptance record — 2026-12-04
+
+The following V3.1 deep-sleep behaviors were explicitly confirmed by the user on a real Raspberry Pi Pico RP2040:
+
+| Test | Result |
+|---|---|
+| Automatic sleep after configured inactivity timeout | PASS |
+| OLED display turns off during sleep | PASS |
+| GP14 wakes the device | PASS |
+| GP15 wakes the device | PASS |
+| OLED turns on after wake | PASS |
+| Reader resumes at the page shown before sleep | PASS |
+| GP14 and GP15 both navigate pages normally after wake | PASS |
+
+Observed Thonny Shell output on entering sleep:
+
+```text
+MPY: soft reboot
+FusionPixel TXT Reader V3.1
+Initializing...
+Entering dormant sleep; press GP14 or GP15 to wake.
+```
+
+The user reported no additional Thonny Shell output after wake. Do not use the absence of a post-wake serial message as evidence of failed wake-up: the physical acceptance criteria above were met through display restoration, preserved reading position, and normal operation of both buttons.
+
+This test validates the user-visible dormant-sleep and resume flow. It does not measure actual sleep current or prove that the USB interface and all board peripherals are powered down.
 
 ## 9. Development and update rules for AI assistants
 
