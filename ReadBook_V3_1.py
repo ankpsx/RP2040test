@@ -677,24 +677,13 @@ def draw_progress():
     if width > 128:
         width = 128
 
-    # 进度条底线
-    oled.hline(0, 63, 128, fg_color())
-
-    # 当前进度
+    # 已阅读进度：实线
     if width > 0:
-        oled.fill_rect(
-            0,
-            62,
-            width,
-            2,
-            fg_color()
-        )
+        oled.hline(0, 62, width, fg_color())
 
-    draw_text(
-        "%d%%" % percent,
-        99,
-        54
-    )
+    # 未阅读部分：虚线
+    for x in range(width, 128, 4):
+        oled.pixel(x, 62, fg_color())
 
 
 # ============================================================
@@ -742,20 +731,7 @@ def show_page():
                 9 + i * 12
             )
 
-    # 底部状态
-    if auto_mode:
-
-        status = "AUTO %02dS" % SPEEDS[speed_index]
-
-    else:
-
-        status = "MANUAL"
-
-    if night_mode:
-        status += " N"
-
-    draw_text(status, 0, 56)
-
+    # 底部仅显示进度条，不显示文字提示
     draw_progress()
 
     oled.show()
