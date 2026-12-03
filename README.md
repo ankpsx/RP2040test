@@ -81,6 +81,7 @@ Buttons use internal pull-up resistors. A pressed button reads low.
 - Keeps a short in-RAM page-offset history (maximum 32 entries) for forward navigation and as a low-memory fallback. If allocating the full index fails, the reader falls back to sparse checkpoints every 32 pages.
 - The first-page boundary is enforced: pressing GP14 at P1 keeps the reader at byte offset 0, resets page history, and redraws the actual first page.
 - Supports direct page-number navigation through the Go To Page menu.
+- Go To Page supports hold-to-accelerate adjustment: short press changes 1 page; holding for 1–2 seconds changes 5 pages per repeat, 2–3 seconds changes 20, and 3+ seconds changes 50. GP14 decreases and GP15 increases; the target is clamped to page 1 and, once the full index is complete, the known final page. This acceleration is isolated to the Go To Page screen; normal navigation repeat behavior is unchanged.
 - Total pages are counted by scanning the file with the reader's page-splitting logic. This can take time for large books.
 - Automatic page turning can be enabled or disabled.
 - Automatic page-turn interval options: 2, 3, 5, 8, 10, 15, 20, or 30 seconds.
@@ -197,6 +198,7 @@ Save behavior:
 | `DEFAULT_SLEEP_INDEX` | 3 | Default timeout is 5 minutes |
 | `REPEAT_DELAY` | 450 ms | Single-button repeat start delay |
 | `REPEAT_INTERVAL` | 180 ms | Single-button repeat interval |
+| Go To Page hold acceleration | 1 / 5 / 20 / 50 pages | Step size at <1s / 1–2s / 2–3s / ≥3s hold |
 
 ## 7. Current source layout
 
@@ -250,6 +252,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | Paragraph indentation, automatic wrapping, page layout | PASS for the tested TXT |
 | GP14 previous-page and GP15 next-page navigation | PASS |
 | Fast repeated forward/backward navigation and page-number consistency | PASS |
+| Go To Page hold-to-accelerate adjustment | Implemented; awaiting physical-device verification |
 | Previous-page navigation with completed persistent index | PASS — GP14 previous-page and GP15 next-page both physically retested after restoring `find_page_index()`; user confirmed both directions work |
 | First-page boundary protection | PASS |
 | Reading-position restoration | PASS |
