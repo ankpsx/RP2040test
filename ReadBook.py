@@ -22,6 +22,7 @@
 # ============================================================
 
 from machine import Pin, SPI
+import machine
 import sh1106
 import ufont
 import time
@@ -39,6 +40,11 @@ FONT_FILE = "FusionPixel_12.bmf"
 STATE_A = "reader_a.json"
 STATE_B = "reader_b.json"
 STATE_TMP = "reader_tmp.json"
+SLEEP_FLAG = "reader_sleep.flag"
+
+# 0=关闭；其余为无操作分钟数
+SLEEP_OPTIONS = [0, 1, 3, 5, 10, 15, 30]
+DEFAULT_SLEEP_MINUTES = 5
 
 PAGE_LINES = 4
 SCREEN_WIDTH = 128
@@ -132,6 +138,8 @@ chapters = []
 speed_index = 2
 auto_mode = True
 night_mode = False
+auto_sleep_minutes = DEFAULT_SLEEP_MINUTES
+last_activity_time = time.ticks_ms()
 
 state_sequence = 0
 state_slot = 0
@@ -285,6 +293,7 @@ def load_state():
     global speed_index
     global auto_mode
     global night_mode
+    global auto_sleep_minutes
 
     a = read_state_slot(STATE_A)
     b = read_state_slot(STATE_B)
@@ -331,6 +340,9 @@ def load_state():
         auto_mode = bool(data.get("auto", True))
 
         night_mode = bool(data.get("night", False))
+        auto_sleep_minutes = int(data.get("sleep_minutes", DEFAULT_SLEEP_MINUTES))
+        if auto_sleep_minutes not in SLEEP_OPTIONS:
+            auto_sleep_minutes = DEFAULT_SLEEP_MINUTES
 
         if not isinstance(bookmarks, list):
             bookmarks = []
@@ -369,7 +381,8 @@ def save_state():
         "history": reading_history,
         "speed": speed_index,
         "auto": auto_mode,
-        "night": night_mode
+        "night": night_mode,
+        "sleep_minutes": auto_sleep_minutes
     }
 
     try:
@@ -1094,7 +1107,8 @@ MENU_ITEMS = [
     "BOOKMARK LIST",
     "READ HISTORY",
     "CHAPTER LIST",
-    "SAVE AND EXIT"
+    "SAVE AND EXIT",
+    "AUTO SLEEP"
 ]
 
 
@@ -1128,6 +1142,10 @@ def show_menu():
         elif index == 4:
             label = "NIGHT " + ("ON" if night_mode else "OFF")
 
+        elif index == 12:
+            label = ("SLEEP OFF" if auto_sleep_minutes == 0
+                     else "SLEEP %d MIN" % auto_sleep_minutes)
+
         prefix = "> " if index == menu_index else "  "
 
         draw_text(
@@ -1151,6 +1169,8 @@ def menu_select():
     global screen_mode
     global menu_index
     global goto_page
+    global auto_sleep_minutes
+    global last_activity_time
 
     if menu_index == 0:
 
@@ -1242,6 +1262,17 @@ def menu_select():
         screen_mode = "reader"
 
         show_page()
+
+    elif menu_index == 12:
+
+        try:
+            i = SLEEP_OPTIONS.index(auto_sleep_minutes)
+        except ValueError:
+            i = 0
+        auto_sleep_minutes = SLEEP_OPTIONS[(i + 1) % len(SLEEP_OPTIONS)]
+        last_activity_time = time.ticks_ms()
+        save_state()
+        show_menu()
 
 
 # ============================================================
@@ -1713,6 +1744,7 @@ def scan_buttons():
 
     global combo_start
     global combo_long_done
+    global last_activity_time
 
     now = time.ticks_ms()
 
@@ -1723,10 +1755,12 @@ def scan_buttons():
     if raw_p != prev_raw:
         prev_raw = raw_p
         prev_change_time = now
+        last_activity_time = now
 
     if raw_n != next_raw:
         next_raw = raw_n
         next_change_time = now
+        last_activity_time = now
 
     # 消抖
     if time.ticks_diff(now, prev_change_time) >= DEBOUNCE_MS:
@@ -1876,6 +1910,90 @@ def scan_buttons():
 
 
 # ============================================================
+# 36. 自动深度休眠与按键唤醒
+# ============================================================
+
+def _wake_irq(pin):
+    # GPIO 中断用于唤醒；不在中断中执行耗时操作
+    pass
+
+
+def enter_deep_sleep():
+    # 先保存阅读状态，再写入休眠标记，确保唤醒后可恢复
+    try:
+        save_state()
+        with open(SLEEP_FLAG, "w") as f:
+            f.write("1")
+
+        # 关闭 OLED 显示，降低休眠期间功耗
+        oled.poweroff()
+
+        # GP14 / GP15 按下时为低电平，下降沿唤醒
+        btn_prev.irq(trigger=Pin.IRQ_FALLING, handler=_wake_irq)
+        btn_next.irq(trigger=Pin.IRQ_FALLING, handler=_wake_irq)
+
+        # RP2040 MicroPython deepsleep 在唤醒后会重新启动脚本；
+        # 阅读位置由双备份状态文件恢复。
+        machine.deepsleep()
+
+    except Exception as e:
+        # 若固件不支持该休眠接口，恢复屏幕并保留程序运行
+        try:
+            btn_prev.irq(handler=None)
+            btn_next.irq(handler=None)
+            oled.poweron()
+            oled.fill(0)
+            oled.text("SLEEP ERROR", 0, 16)
+            oled.text(str(e)[:16], 0, 32)
+            oled.show()
+        except:
+            pass
+        try:
+            os.remove(SLEEP_FLAG)
+        except:
+            pass
+        time.sleep_ms(1500)
+
+
+def consume_sleep_flag():
+    try:
+        os.stat(SLEEP_FLAG)
+        os.remove(SLEEP_FLAG)
+        return True
+    except:
+        return False
+
+
+def wait_for_wake_release():
+    # 唤醒按键只负责唤醒，不额外触发翻页
+    while btn_prev.value() == 0 or btn_next.value() == 0:
+        time.sleep_ms(20)
+
+    now = time.ticks_ms()
+    global prev_raw, next_raw
+    global prev_stable, next_stable
+    global prev_change_time, next_change_time
+    global prev_down_time, next_down_time
+    global prev_long, next_long
+    global combo_start, combo_long_done
+    global last_activity_time
+
+    prev_raw = 1
+    next_raw = 1
+    prev_stable = 1
+    next_stable = 1
+    prev_change_time = now
+    next_change_time = now
+    prev_down_time = 0
+    next_down_time = 0
+    prev_long = False
+    next_long = False
+    combo_start = None
+    combo_long_done = False
+    last_activity_time = now
+
+
+# ============================================================
 # 36. 启动初始化
 # ============================================================
 
@@ -1932,6 +2050,8 @@ print("FusionPixel TXT Reader V3")
 
 print("Initializing...")
 
+sleep_wake = consume_sleep_flag()
+
 try:
 
     started = startup()
@@ -1958,6 +2078,10 @@ except Exception as e:
 last_auto_time = time.ticks_ms()
 
 last_save_time = time.ticks_ms()
+last_activity_time = time.ticks_ms()
+
+if sleep_wake:
+    wait_for_wake_release()
 
 while True:
 
@@ -1965,6 +2089,20 @@ while True:
 
     # 按键
     scan_buttons()
+
+    # 无操作自动深度休眠（仅在阅读界面计时，自动翻页不重置计时）
+    if (
+        started
+        and screen_mode == "reader"
+        and auto_sleep_minutes > 0
+        and btn_prev.value() == 1
+        and btn_next.value() == 1
+        and time.ticks_diff(now, last_activity_time) >= auto_sleep_minutes * 60000
+    ):
+        enter_deep_sleep()
+        # 仅当休眠接口异常返回时才会继续运行
+        last_activity_time = time.ticks_ms()
+        now = last_activity_time
 
     # 自动翻页
     if (
