@@ -97,6 +97,11 @@ oled = sh1106.SH1106_SPI(
     rotate=180
 )
 
+# OLED 初始化完成后先显示英文启动提示，避免长时间黑屏
+oled.fill(0)
+oled.text("STARTING...", 30, 28, 1)
+oled.show()
+
 
 # ============================================================
 # 3. 字库初始化
@@ -107,6 +112,31 @@ try:
 except Exception as e:
     print("Font load error:", e)
     font = None
+
+# 字库初始化后立即显示中文启动提示，直到书籍和阅读状态加载完成
+oled.fill(0)
+if font is not None:
+    font.text(
+        oled,
+        "正在启动程序",
+        28,
+        22,
+        color=1,
+        half_char=True,
+        auto_wrap=False
+    )
+    font.text(
+        oled,
+        "请稍候...",
+        46,
+        42,
+        color=1,
+        half_char=True,
+        auto_wrap=False
+    )
+else:
+    oled.text("STARTING...", 30, 28, 1)
+oled.show()
 
 
 # ============================================================
