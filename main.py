@@ -180,6 +180,7 @@ has_more = False
 page_cache = []
 pages_since_save = 0
 page_render_count = 0  # 每16页集中回收一次垃圾，避免每页翻页都停顿
+page_timing_count = 0  # 页面读/绘制/OLED刷新分段计时
 
 page_history = [0]
 history_index = 0
@@ -846,15 +847,20 @@ def show_page():
     global next_offset
     global has_more
     global page_render_count
+    global page_timing_count
 
     if not current_file:
         return
 
+    timing_start_us = time.ticks_us()
+    read_start_us = timing_start_us
     rows, next_pos, more = read_page(page_offset)
+    read_us = time.ticks_diff(time.ticks_us(), read_start_us)
 
     next_offset = next_pos
     has_more = more
 
+    draw_start_us = time.ticks_us()
     clear_screen()
 
     # 正文：为底部页码预留一行空间
@@ -874,14 +880,31 @@ def show_page():
     else:
         page_label = "P%d/?" % page_number
     draw_page_label(page_label)
+    draw_us = time.ticks_diff(time.ticks_us(), draw_start_us)
 
+    oled_start_us = time.ticks_us()
     oled.show()
+    oled_us = time.ticks_diff(time.ticks_us(), oled_start_us)
 
     # 每16页集中回收一次，避免每页强制垃圾回收造成翻页停顿
+    gc_start_us = time.ticks_us()
     page_render_count += 1
     if page_render_count >= 16:
         gc.collect()
         page_render_count = 0
+    gc_us = time.ticks_diff(time.ticks_us(), gc_start_us)
+
+    page_timing_count += 1
+    if page_timing_count <= 3 or page_timing_count % 10 == 0:
+        total_us = time.ticks_diff(time.ticks_us(), timing_start_us)
+        print("[TIMING] show_page: page=%d read=%.1fms draw=%.1fms oled=%.1fms gc=%.1fms total=%.1fms" % (
+            page_number,
+            read_us / 1000,
+            draw_us / 1000,
+            oled_us / 1000,
+            gc_us / 1000,
+            total_us / 1000
+        ))
 
 
 # ============================================================
@@ -1170,13 +1193,16 @@ def index_cache_mtime(name):
     return 0
 
 
+INDEX_CRC_BLOCK_SIZE = 1024
+
 def file_content_crc32(name):
-    # Stream the complete TXT in small blocks to keep RAM usage constant.
+    # Stream the complete TXT in bounded blocks; a larger block reduces
+    # filesystem read calls without loading the complete book into RAM.
     # This detects same-name/same-size content changes even if mtime is unavailable.
     crc = 0
     with open(name, "rb") as source:
         while True:
-            block = source.read(512)
+            block = source.read(INDEX_CRC_BLOCK_SIZE)
             if not block:
                 break
             crc = binascii.crc32(block, crc)
