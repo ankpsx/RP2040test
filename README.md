@@ -256,6 +256,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | Go To Page hold-to-accelerate adjustment | PASS — user confirmed short-press and hold-to-accelerate behavior works on the physical Pico |
 | 64-entry glyph bitmap cache and forward/backward rendering regression | PASS — user confirmed 50 pages forward and 50 pages backward; measured average draw time improved from about 203.7ms to 165.9ms |
 | Reusable SH1106 line-batched glyph rendering | PASS — user confirmed normal Chinese/English/punctuation rendering, layout, night mode, line ends, and forward/backward navigation; 12 draw samples averaged 146.4ms (median 152.2ms, range 101.6–181.1ms), about 10.7% below the Phase 4.2 average of 163.9ms |
+| Direct MONO_HLSB byte-level glyph composition | Pending physical Pico timing and display regression; software equivalence simulation passed |
 | Previous-page navigation with completed persistent index | PASS — GP14 previous-page and GP15 next-page both physically retested after restoring `find_page_index()`; user confirmed both directions work |
 | First-page boundary protection | PASS |
 | Reading-position restoration | PASS |
@@ -542,6 +543,20 @@ The SH1106-specific 12px monochrome path now composes each continuous text row i
 - No BMF data, glyph mapping, character advance, wrapping rules, page parsing, pagination, OLED driver, SPI configuration, buttons, or reader-state files are changed.
 
 **Hardware status: PASS — physical display and navigation regression confirmed by the user.** Chinese/English/digits/punctuation, paragraph and line layout, all four body rows, page-label coexistence, night mode, line ends (no stale pixels), and forward/backward navigation were reported normal on the Pico. The 12 sampled draw times were 158.9, 150.9, 113.2, 159.0, 101.6, 153.4, 148.2, 181.1, 155.6, 121.9, 146.8, and 166.0ms: average 146.4ms, median 152.2ms, range 101.6–181.1ms. This is approximately 10.7% below the Phase 4.2 average of 163.9ms. Page reads were generally 26–33ms (one page-cache hit at 0.1ms), OLED transfer 6.3–6.9ms, and one grouped GC sample took 19.8ms. Long-session RAM behavior remains a separate monitoring item.
+
+## 13.9. Phase 4.5 — direct MONO_HLSB glyph composition experiment (2026-12-04)
+
+The experimental renderer replaces the per-glyph staging operation:
+
+- Previous path: fetch cached 24-byte glyph, copy it into the reusable glyph buffer, then call `FrameBuffer.blit()` to compose it into the MONO_HLSB row buffer.
+- Experimental path: fetch the same cached glyph bytes and write them directly into the row buffer using byte-level shifts and masks. This removes the intermediate 24-byte copy and the per-glyph FrameBuffer.blit call from the SH1106 batch path.
+- The compositor handles the 12x12 glyph as twelve 16-bit MONO_HLSB rows, with the leftmost pixel in the least-significant bit. It clips at the 128-pixel display edge.
+- Importantly, it reproduces the existing default `blit(key=-1)` overwrite behavior: both zero and one source pixels replace the corresponding destination pixels. It is not a simple OR compositor; this matters where 8-pixel ASCII advances cause 12-pixel glyph cells to overlap.
+- The previous renderer remains available in Git history for immediate rollback. The reusable row buffer, clipped row transfer, 64-entry glyph cache, character advances, wrapping, tab/newline handling, BMF file, OLED driver, and page logic are otherwise unchanged.
+
+**Software verification:** a host-side randomized equivalence test compared the direct byte compositor with a per-pixel overwrite reference for all horizontal positions from 0 through 127, using 100 random 12x12 glyphs per position (12,800 placements). All output bytes matched. This verifies the bit-mask/overwrite calculation, but does not replace testing against MicroPython's actual FrameBuffer implementation or physical display.
+
+**Hardware status: PENDING.** This build is an experiment only. On the Pico, verify Chinese/English/punctuation, especially adjacent ASCII characters, half-width spacing, mixed Chinese/ASCII, line ends, paragraph indentation, night mode, all four body rows, page label, and forward/backward navigation. Compare ordinary page-turn draw times against the Phase 4.3 baseline (average 146.4ms); exclude startup and same-page redraw samples. Keep the experiment only if it is visually correct and produces a repeatable improvement. Long-session RAM behavior remains a separate monitoring item.
 
 ## 14. Relevant GitHub links
 
