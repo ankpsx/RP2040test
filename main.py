@@ -1059,6 +1059,12 @@ def prev_page():
     global last_auto_time
     global pages_since_save
 
+    # 第一页是阅读边界：页码或文件偏移到达起点时禁止继续向前翻。
+    if page_number <= 1 or page_offset <= 0:
+        page_number = 1
+        page_offset = 0
+        return
+
     if history_index > 0:
 
         history_index -= 1
