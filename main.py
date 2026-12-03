@@ -640,17 +640,19 @@ def char_width(ch):
 # 11. 读取一页
 # ============================================================
 
-def _read_page_uncached(offset):
+def _read_page_uncached(offset, file_handle=None):
 
     rows = []
 
-    f = None
+    f = file_handle
+    owns_file = file_handle is None
 
     eof = False
 
     try:
 
-        f = open(current_file, "rb")
+        if f is None:
+            f = open(current_file, "rb")
 
         # 判断当前页起点是否为段落开头；上一页若在自动换行处结束，则不缩进
         if offset > 0:
@@ -751,7 +753,7 @@ def _read_page_uncached(offset):
 
     finally:
 
-        if f:
+        if owns_file and f:
             f.close()
 
     while len(rows) < PAGE_LINES:
@@ -877,7 +879,7 @@ def update_reading_history():
 # ============================================================
 
 def count_book_pages():
-    # 统计页数时同步建立紧凑页偏移索引，GP14 可直接定位上一页。
+    # 全书页数统计与页偏移索引共用一个文件句柄，避免每页反复 open/close。
     # 若索引增长时内存不足，则保留每32页的稀疏检查点作为后备。
     global page_checkpoints
     global page_offsets
@@ -888,31 +890,42 @@ def count_book_pages():
     page_offsets = array("I", [0])
     index_available = True
 
-    while pos < file_size:
-        rows, next_pos, more = _read_page_uncached(pos)
+    f = None
 
-        if next_pos <= pos:
-            break
+    try:
+        f = open(current_file, "rb")
 
-        total += 1
-        pos = next_pos
+        while pos < file_size:
+            rows, next_pos, more = _read_page_uncached(pos, f)
 
-        if more:
-            if index_available:
-                try:
-                    page_offsets.append(pos)
-                except MemoryError:
-                    page_offsets = None
-                    index_available = False
+            if next_pos <= pos:
+                break
 
-            if total % PAGE_CHECKPOINT_INTERVAL == 0:
-                page_checkpoints.append(pos)
+            total += 1
+            pos = next_pos
 
-        if not more:
-            break
+            if more:
+                if index_available:
+                    try:
+                        page_offsets.append(pos)
+                    except MemoryError:
+                        page_offsets = None
+                        index_available = False
+
+                if total % PAGE_CHECKPOINT_INTERVAL == 0:
+                    page_checkpoints.append(pos)
+
+            if not more:
+                break
+
+    except Exception as e:
+        print("Page count error:", e)
+
+    finally:
+        if f:
+            f.close()
 
     return max(1, total)
-
 
 def find_page_index(target_offset):
     # 二分查找页面偏移，返回最接近且不大于目标偏移的页索引。
