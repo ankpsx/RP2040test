@@ -253,6 +253,7 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | GP14 previous-page and GP15 next-page navigation | PASS |
 | Fast repeated forward/backward navigation and page-number consistency | PASS |
 | Go To Page hold-to-accelerate adjustment | PASS — user confirmed short-press and hold-to-accelerate behavior works on the physical Pico |
+| 64-entry glyph bitmap cache and forward/backward rendering regression | PASS — user confirmed 50 pages forward and 50 pages backward; measured average draw time improved from about 203.7ms to 165.9ms |
 | Previous-page navigation with completed persistent index | PASS — GP14 previous-page and GP15 next-page both physically retested after restoring `find_page_index()`; user confirmed both directions work |
 | First-page boundary protection | PASS |
 | Reading-position restoration | PASS |
@@ -484,7 +485,7 @@ The user's first physical profiling run identified the dominant page-render cost
 
 A bounded 64-entry FIFO glyph bitmap cache was added to `ufont.py`. Repeated characters now reuse their already-read bitmap and avoid repeated BMF binary-search seeks and bitmap file reads. The cache stores at most 64 glyphs (24 bytes per glyph for the current 12px BMF, plus Python container overhead). Eviction is FIFO to avoid maintaining recency order on every glyph hit.
 
-This change does not alter glyph bitmap data, BMF file format, character mapping, scaling, half-width spacing, line wrapping, page layout, OLED transfer, page indexing, cache format, or reader-state files. It is an optimization experiment and is **not yet hardware PASS**. Compare repeated page-render timings and verify Chinese/English/punctuation appearance, forward/backward navigation, and free RAM on the Pico before retaining further changes.
+This change does not alter glyph bitmap data, BMF file format, character mapping, scaling, half-width spacing, line wrapping, page layout, OLED transfer, page indexing, cache format, or reader-state files. **Hardware status: PASS for the 64-entry glyph cache and navigation regression.** The user confirmed 50 pages forward and 50 pages backward with correct display and navigation. Reported draw samples after the change were commonly about 100–175ms after warm-up; the measured average improved from about 203.7ms to 165.9ms (approximately 18.6%). Long-session RAM behavior remains a separate monitoring item.
 
 ## 13.4. Phase 4 — startup and page-render performance (2026-12-04)
 
@@ -506,6 +507,18 @@ This phase makes two narrowly scoped changes for measurement:
 No pagination rules, UTF-8 handling, punctuation wrapping, paragraph indentation, page offsets, persistent-cache format, GP14/GP15 behavior, 20ms main-loop sleep, OLED/SPI settings, font, standby behavior, or reader-state files are changed.
 
 **Hardware status:** code committed; the 1,024-byte CRC timing and page-render breakdown require physical measurement before any performance gain is claimed. Use the new `[TIMING] show_page` lines to identify whether page-read, font drawing, or OLED transfer dominates. Compare the CRC value against the known unchanged book fingerprint `64f1ba21`.
+
+## 13.6. Phase 4.2 — reuse glyph render buffer and FrameBuffer (2026-12-04)
+
+The latest ufont.py keeps the existing 64-entry FIFO bitmap cache and adds one reusable monochrome render buffer plus one reusable FrameBuffer per BMFont instance.
+
+- For the common original-size monochrome path used by the reader, each character bitmap is copied into the shared 24-byte glyph buffer and drawn through the same FrameBuffer object.
+- This removes the per-character bytearray and FrameBuffer allocations from the normal page-render path. The bitmap lookup/cache behavior is unchanged.
+- The buffer is fully overwritten before each draw; reverse rendering inverts only the reusable buffer. The scaled and color-rendering paths retain their previous implementation.
+- The shared buffer is safe for the current synchronous display.blit() flow: each glyph is blitted before the buffer is reused for the next character.
+- No BMF data, glyph mapping, font size, spacing, wrapping, pagination, OLED transfer, SPI settings, page cache, button handling, or reader-state files are changed.
+
+**Hardware status: code committed; physical verification pending.** Compare [TIMING] show_page draw times against the previous 64-glyph-cache baseline. Verify Chinese, English, digits, punctuation, reverse/night-mode rendering if used, forward/backward navigation, and available RAM. Do not claim a speedup until measured on the Pico.
 
 ## 14. Relevant GitHub links
 
