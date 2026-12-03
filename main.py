@@ -169,6 +169,7 @@ has_more = False
 # 页面缓存：最多8页，低内存时自动缩减到3页
 page_cache = []
 pages_since_save = 0
+page_render_count = 0  # 每16页集中回收一次垃圾，避免每页翻页都停顿
 
 page_history = [0]
 history_index = 0
@@ -756,8 +757,6 @@ def _read_page_uncached(offset):
 
     more = next_pos < file_size
 
-    gc.collect()
-
     return rows, next_pos, more
 
 
@@ -800,6 +799,7 @@ def show_page():
 
     global next_offset
     global has_more
+    global page_render_count
 
     if not current_file:
         return
@@ -828,7 +828,11 @@ def show_page():
 
     oled.show()
 
-    gc.collect()
+    # 每16页集中回收一次，避免每页强制垃圾回收造成翻页停顿
+    page_render_count += 1
+    if page_render_count >= 16:
+        gc.collect()
+        page_render_count = 0
 
 
 # ============================================================
