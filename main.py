@@ -1648,6 +1648,25 @@ def find_previous_page_offsets(target_offset):
     return []
 
 
+def find_page_index(target_offset):
+    # Return the zero-based page index whose start offset is the greatest
+    # value less than or equal to target_offset.
+    # page_offsets is strictly increasing and begins with offset 0.
+    if page_offsets is None or len(page_offsets) == 0:
+        return -1
+
+    lo = 0
+    hi = len(page_offsets)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if page_offsets[mid] <= target_offset:
+            lo = mid + 1
+        else:
+            hi = mid
+
+    return lo - 1
+
+
 def prev_page():
 
     global page_offset
