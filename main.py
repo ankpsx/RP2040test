@@ -1019,10 +1019,11 @@ def next_page():
 # 17. 上一页
 # ============================================================
 
-def find_previous_page_offset(target_offset):
-    # 从离目标位置最近的前置检查点开始扫描，避免每次从文件开头重扫。
+def find_previous_page_offsets(target_offset):
+    # 从最近的前置检查点扫描到目标页，一次性返回沿途页面起点。
+    # 连续向前翻页直接使用这些历史，不必每翻一页重新扫描。
     if target_offset <= 0:
-        return None
+        return []
 
     pos = 0
     for checkpoint in page_checkpoints:
@@ -1031,22 +1032,25 @@ def find_previous_page_offset(target_offset):
         else:
             break
 
+    offsets = []
+
     while pos < target_offset:
+        offsets.append(pos)
         rows, next_pos, more = _read_page_uncached(pos)
 
         if next_pos <= pos:
-            return None
+            return []
 
-        # 正常情况下 target_offset 正好是某一页的起点。
+        # 当前扫描页的下一页起点到达目标，已收集的最后一个就是上一页。
         if next_pos >= target_offset:
-            return pos
+            return offsets
 
         pos = next_pos
 
         if not more and pos < target_offset:
-            return None
+            return []
 
-    return None
+    return []
 
 
 def prev_page():
@@ -1079,21 +1083,26 @@ def prev_page():
 
     else:
 
-        # 最近32页的历史用完后，继续从文件中定位更早一页。
-        previous_offset = find_previous_page_offset(page_offset)
+        # 历史用尽时扫描一次，并批量补齐检查点到当前页之间的页面历史。
+        older_offsets = find_previous_page_offsets(page_offset)
 
-        if previous_offset is None or previous_offset >= page_offset:
+        if not older_offsets or older_offsets[-1] >= page_offset:
             return
 
-        page_offset = previous_offset
+        combined = older_offsets + page_history
+        # 最多保留32页，保留当前页附近的连续历史路径。
+        drop_count = max(0, len(combined) - 32)
+        if drop_count:
+            combined = combined[drop_count:]
 
-        # 将新找到的上一页加入历史队首，保留最多32页的前进路径。
-        page_history.insert(0, page_offset)
+        page_history = combined
+        history_index = len(older_offsets) - drop_count
 
-        if len(page_history) > 32:
-            page_history.pop()
+        if history_index <= 0:
+            return
 
-        history_index = 0
+        history_index -= 1
+        page_offset = page_history[history_index]
 
     if page_number > 1:
         page_number -= 1
