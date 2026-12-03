@@ -49,7 +49,7 @@ STATE_TMP = "reader_tmp.json"
 # Persistent page-offset index cache (separate from reader state files).
 INDEX_CACHE_VERSION = 2
 INDEX_CACHE_MAGIC = b"FPIDX1"
-INDEX_CACHE_HEADER = "<6sBIIIIHI"
+INDEX_CACHE_HEADER = "<6sBIIIHI"
 
 PAGE_LINES = 4
 SCREEN_WIDTH = 128
