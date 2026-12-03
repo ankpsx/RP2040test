@@ -2293,7 +2293,7 @@ def enter_usb_compatible_sleep():
     while btn_prev.value() == 0 or btn_next.value() == 0:
         time.sleep_ms(20)
 
-    # 先关闭 OLED。USB 兼容睡眠期间 MCU 定时醒来维持 USB CDC 时钟。
+    # 先关闭 OLED。CPU idle 等待期间保持 USB CDC 和其他外设继续运行。
     try:
         oled.sleep(True)
     except Exception as e:
