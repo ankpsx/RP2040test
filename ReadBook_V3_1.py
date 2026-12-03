@@ -644,7 +644,9 @@ def _read_page_uncached(offset):
             if eof and not got_char:
                 break
 
-            rows.append(line)
+            # 跳过空行和仅包含空白字符的行，不占用屏幕正文行数
+            if line.strip():
+                rows.append(line)
 
             if eof:
                 break
