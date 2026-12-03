@@ -188,6 +188,13 @@ index_scan_handle = None
 index_scan_pos = 0
 index_scan_total = 0
 index_scan_start_us = 0
+# 后台索引分阶段计时（微秒）；仅用于诊断，不参与分页决策
+index_scan_work_us = 0
+index_scan_parse_us = 0
+index_scan_write_us = 0
+index_scan_step_max_us = 0
+index_scan_parse_max_us = 0
+index_scan_step_count = 0
 index_scan_target_offset = 0
 index_scan_target_page = 1
 index_scan_index_available = True
@@ -978,6 +985,12 @@ def start_page_index_scan(target_offset, target_page):
     global index_scan_pos
     global index_scan_total
     global index_scan_start_us
+    global index_scan_work_us
+    global index_scan_parse_us
+    global index_scan_write_us
+    global index_scan_step_max_us
+    global index_scan_parse_max_us
+    global index_scan_step_count
     global index_scan_target_offset
     global index_scan_target_page
     global index_scan_index_available
@@ -998,6 +1011,12 @@ def start_page_index_scan(target_offset, target_page):
     index_scan_total = 0
     index_scan_target_offset = target_offset
     index_scan_target_page = target_page
+    index_scan_work_us = 0
+    index_scan_parse_us = 0
+    index_scan_write_us = 0
+    index_scan_step_max_us = 0
+    index_scan_parse_max_us = 0
+    index_scan_step_count = 0
 
     try:
         index_scan_handle = open(current_file, "rb")
@@ -1012,6 +1031,7 @@ def start_page_index_scan(target_offset, target_page):
 
 def step_page_index_scan():
     # 每次只解析一页，避免启动时连续扫描数百页阻塞用户操作。
+    # 分阶段计时只观察耗时，不改变扫描顺序、分页结果或主循环调度。
     global page_offsets
     global page_index_complete
     global total_pages
@@ -1022,14 +1042,28 @@ def step_page_index_scan():
     global index_scan_target_offset
     global index_scan_index_available
     global page_number
+    global index_scan_work_us
+    global index_scan_parse_us
+    global index_scan_write_us
+    global index_scan_step_max_us
+    global index_scan_parse_max_us
+    global index_scan_step_count
 
     if not index_scan_active or index_scan_handle is None:
         return
 
+    step_start_us = time.ticks_us()
+    parse_us = 0
+    write_us = 0
     pos = index_scan_pos
 
     try:
+        parse_start_us = time.ticks_us()
         rows, next_pos, more = _read_page_uncached(pos, index_scan_handle)
+        parse_us = time.ticks_diff(time.ticks_us(), parse_start_us)
+        index_scan_parse_us += parse_us
+        if parse_us > index_scan_parse_max_us:
+            index_scan_parse_max_us = parse_us
 
         if next_pos <= pos:
             raise ValueError("Page index scan made no progress")
@@ -1048,6 +1082,7 @@ def step_page_index_scan():
                 show_page()
 
         if more:
+            write_start_us = time.ticks_us()
             if index_scan_index_available:
                 try:
                     page_offsets.append(next_pos)
@@ -1060,15 +1095,32 @@ def step_page_index_scan():
                     page_checkpoints.append(next_pos)
                 except MemoryError:
                     pass
+            write_us = time.ticks_diff(time.ticks_us(), write_start_us)
+            index_scan_write_us += write_us
 
             index_scan_pos = next_pos
+            step_us = time.ticks_diff(time.ticks_us(), step_start_us)
+            index_scan_work_us += step_us
+            index_scan_step_count += 1
+            if step_us > index_scan_step_max_us:
+                index_scan_step_max_us = step_us
             return
 
         # 最后一页处理完成：总页数和索引现在才算准确。
         total_pages = max(1, index_scan_total)
         page_index_complete = True
+        step_us = time.ticks_diff(time.ticks_us(), step_start_us)
+        index_scan_work_us += step_us
+        index_scan_step_count += 1
+        if step_us > index_scan_step_max_us:
+            index_scan_step_max_us = step_us
+
         elapsed_us = time.ticks_diff(time.ticks_us(), index_scan_start_us)
         index_entries = len(page_offsets) if page_offsets is not None else 0
+        wait_us = max(0, elapsed_us - index_scan_work_us)
+        other_us = max(0, index_scan_work_us - index_scan_parse_us - index_scan_write_us)
+        avg_parse_us = index_scan_parse_us // max(1, index_scan_step_count)
+        avg_step_us = index_scan_work_us // max(1, index_scan_step_count)
         close_page_index_scan()
 
         print("[TIMING] background index complete: %.1fms pages=%d bytes=%d index=%d" % (
@@ -1077,12 +1129,30 @@ def step_page_index_scan():
             file_size,
             index_entries
         ))
+        print("[TIMING] index breakdown: calls=%d parse=%.1fms avg_parse=%.2fms max_parse=%.2fms write=%.1fms other=%.1fms active=%.1fms wait=%.1fms avg_step=%.2fms max_step=%.2fms" % (
+            index_scan_step_count,
+            index_scan_parse_us / 1000,
+            avg_parse_us / 1000,
+            index_scan_parse_max_us / 1000,
+            index_scan_write_us / 1000,
+            other_us / 1000,
+            index_scan_work_us / 1000,
+            wait_us / 1000,
+            avg_step_us / 1000,
+            index_scan_step_max_us / 1000
+        ))
 
         # 阅读界面正在显示时，刷新右下角从未知总页数到准确总页数。
         if screen_mode == "reader" and current_file:
             show_page()
 
     except Exception as e:
+        # 记录异常发生前本轮已消耗的时间，方便诊断极端页或内存问题。
+        step_us = time.ticks_diff(time.ticks_us(), step_start_us)
+        index_scan_work_us += step_us
+        index_scan_step_count += 1
+        if step_us > index_scan_step_max_us:
+            index_scan_step_max_us = step_us
         print("Page index scan error:", e)
         close_page_index_scan()
         page_index_complete = False
