@@ -1929,8 +1929,8 @@ def enter_deep_sleep():
         oled.poweroff()
 
         # GP14 / GP15 按下时为低电平，下降沿唤醒
-        btn_prev.irq(trigger=Pin.IRQ_FALLING, handler=_wake_irq)
-        btn_next.irq(trigger=Pin.IRQ_FALLING, handler=_wake_irq)
+        btn_prev.irq(trigger=Pin.IRQ_FALLING, handler=_wake_irq, wake=machine.DEEPSLEEP)
+        btn_next.irq(trigger=Pin.IRQ_FALLING, handler=_wake_irq, wake=machine.DEEPSLEEP)
 
         # RP2040 MicroPython deepsleep 在唤醒后会重新启动脚本；
         # 阅读位置由双备份状态文件恢复。
