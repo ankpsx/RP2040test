@@ -259,3 +259,11 @@ This historical test validates the user-visible dormant-sleep and resume flow on
 - 当前代码改为 OLED 关闭后的普通轮询待机：不调用 machine.idle()、lightsleep()、dormant，也不安装临时 GPIO IRQ；每 20ms 检查 GP14/GP15，并用 time.sleep_ms(20) 让 MicroPython 正常处理运行时任务。该改动仍需用户实机验收，不能预先宣称修复成功。
 - 验收：自动待机后屏幕关闭；GP14/GP15 任一键唤醒并恢复原页面；唤醒后 Thonny Shell 的 Ctrl+C 应能中断程序，重新出现 REPL（>>>），无需拔插 USB；随后程序可正常重新运行。若 USB 仍失联，应继续检查 MicroPython v1.29.0 RP2 USB CDC/TinyUSB 行为及固件问题。
 - 代价：这不是低功耗硬件休眠，只是 OLED 关闭的待机，功耗会高于 dormant/lightsleep；优先保证 USB 通信。
+
+
+## 2026-12-04 USB 兼容待机按键行为修正
+- 用户实测：普通轮询待机后，Thonny 按 Ctrl+C 可重新出现 `>>>`，无需拔插 USB；中断时 Shell 显示的 Traceback 是 Ctrl+C 导致的 KeyboardInterrupt 表现。
+- 用户同时反馈：待机时按 GP14/GP15 唤醒，屏幕不会翻页。
+- 原因：待机函数只等待按键释放并恢复屏幕，明确丢弃了唤醒按键，没有调用正常按键处理函数。
+- 最新修正：记录唤醒时 GP14/GP15 的按下状态；恢复 OLED 和原界面后，GP14 调用 `handle_prev()`，GP15 调用 `handle_next()`，双键同时按下调用 `combo_short()`。因此唤醒动作同时执行原本的单键/双键操作。
+- 仍需实机验收：GP14 唤醒并上一页、GP15 唤醒并下一页、双键唤醒执行组合短按；USB CDC 继续保持可用。代码提交不等于实机验收完成。
