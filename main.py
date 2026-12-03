@@ -1041,8 +1041,11 @@ def step_page_index_scan():
         if (
             pos <= index_scan_target_offset < next_pos
             and page_offset == index_scan_target_offset
+            and page_number != index_scan_total
         ):
             page_number = index_scan_total
+            if screen_mode == "reader":
+                show_page()
 
         if more:
             if index_scan_index_available:
