@@ -322,30 +322,27 @@ The background-index design reduced the time before the reading page appears fro
 
 ### Current goal
 
-Reduce background index completion time while preserving immediate page display, accurate pagination, and responsive GP14/GP15 navigation.
+Continue reducing page-rendering time from the physically re-confirmed Phase 4.3 baseline, while preserving exact display output, pagination, and responsive GP14/GP15 navigation. The dominant measured cost is font/body drawing; page reads and OLED transfer are comparatively small.
 
 ### Recommended order
 
-1. **Optimize the background indexing algorithm (highest priority).**
-   - Analyze the actual cost of `_read_page_uncached()` and `step_page_index_scan()`.
-   - Investigate a lightweight UTF-8 scanning path that avoids constructing full page line content when only page boundaries and offsets are needed.
-   - Preserve the existing pagination semantics exactly: character widths, punctuation wrapping, paragraph indentation, blank-line filtering, LF/CRLF/CR handling, and page offsets.
-   - Add timing that separates parsing work, scheduling/wait time, and index writes. Do not replace the existing parser with a simplistic byte-based line counter.
+1. **Phase 4.6 — rendering-cost diagnostics (next; instrumentation only).**
+   - Measure the internal stages of the existing `BMFont.text()` path separately: glyph-cache lookup, glyph-buffer copy, glyph-to-row `FrameBuffer.blit()`, and completed-row transfer to the SH1106 framebuffer.
+   - Aggregate timing counters and report sampled/summary results; do not print a serial line for every character.
+   - Do not change glyph data, draw order, FrameBuffer formats, row width, line clipping, character advance, wrapping, or display output.
+   - Establish a repeatable Pico baseline using the same TXT and comparable page-navigation samples before proposing an optimization.
 
-2. **Optimize background task scheduling.**
-   - Explore short work slices, initially around a 3–5ms work budget, returning to the main loop when the budget is reached.
-   - Button scanning must retain priority. Do not process multiple whole pages in one blocking batch merely to make the index finish sooner.
-   - Measure worst-case loop blocking and actual button responsiveness on the Pico.
+2. **Reduce Python overhead only where Phase 4.6 identifies a measurable cost.**
+   - Potential targets include repeated attribute lookups, avoidable helper calls, and temporary object creation.
+   - Preserve the existing Phase 4.3 FrameBuffer operations and their semantics; change one small operation at a time and compare on the physical Pico.
 
-3. **Persistent page-offset index cache — first-build save, second-open reuse, content validation, malformed-cache recovery, and interrupted-write recovery PASS.**
-   - Save a completed full index to a separate binary cache and reuse it on later opens when valid. First-build save and second-open reuse are physically verified.
-   - Validate filename, file size, filesystem modification time where available, cache format version, full-source CRC32, cache CRC32, offset ordering, and payload length. The user physically confirmed size-change and same-size content invalidation, recovery after cache corruption/interrupted writes, and subsequent cache reuse.
-   - Invalid or missing caches fall back to the unchanged background parser; sparse-only fallback indexes are not saved.
-   - Keep cache files separate from `reader_a.json` and `reader_b.json`; write through a temporary file and rename after completion.
+3. **Review glyph-cache sizing only with hit-rate and RAM evidence.**
+   - The current 64-entry FIFO cache is physically verified. Do not increase its size by assumption; measure cache hits, misses, and free RAM during representative reading first.
+   - Long-session memory stability remains a separate monitoring item.
 
-4. **Optimize first-page rendering last.**
-   - Current first-page rendering is about 237ms on the latest 91,552-byte cache-hit test; Phase 4 profiling is measuring read, draw, OLED transfer, and GC separately.
-   - Only revisit font loading, page parsing, or OLED drawing after the indexing work, and avoid regressions in display layout.
+4. **Keep the persistent index/cache path stable.**
+   - Background indexing, 4ms resumable slices, automatic-standby suppression during indexing, and persistent cache validation/recovery have already been physically exercised.
+   - Do not mix index/parser changes into the page-rendering optimization phase.
 
 ### Requirements for every optimization stage
 
@@ -554,7 +551,7 @@ The SH1106-specific 12px monochrome path now composes each continuous text row i
 - The restored `ufont.py` blob SHA is `8f34e4797e9bcc1c0443b9efeb885a3a4423573c`. The 64-entry glyph cache, row-batched rendering, and Phase 4.3 behavior are restored.
 - No changes were made to `main.py`, `sh1106.py`, `FusionPixel_12.bmf`, page-index caches, or reader state files.
 
-**Hardware status:** Phase 4.5 is FAILED and REVERTED. Phase 4.3 remains the last user-confirmed working renderer. The user should replace Pico's `ufont.py` with the restored file and confirm normal display before any further optimization.
+**Hardware status:** Phase 4.5 is FAILED and REVERTED. After the rollback investigation, the user tested Phase 4.2 and confirmed normal display, then reinstalled Phase 4.3 and again confirmed normal display. Phase 4.3 is therefore re-confirmed as the current working renderer and optimization baseline. The temporary garbled output observed during the earlier rollback sequence has no established cause; it is not evidence that the Phase 4.3 source itself is defective. Do not use Phase 4.5.
 
 
 ## 14. Relevant GitHub links
@@ -570,3 +567,21 @@ The SH1106-specific 12px monochrome path now composes each continuous text row i
 ### Phase 2 hotfix (2026-12-04)
 
 The first Phase 2 commit had a startup regression: the replacement range accidentally removed the existing `open_book()` definition. It also emitted incorrectly escaped newline/carriage-return literals in the generator. Both issues are corrected in the follow-up commit: `open_book()` is restored from the last known-good version, and the generator now compares actual LF/CR characters. The first Phase 2 build must not be used; use the hotfix version. Re-run the physical acceptance checklist from a soft reboot and report any startup or indexing error before treating the time-slice behavior as validated.
+
+
+## 13.10. Phase 4.6 — rendering-cost diagnostics (planned; 2026-12-04)
+
+**Status: planned only; no source code has been changed for this phase.**
+
+The user has reinstalled Phase 4.3 and confirmed that it displays normally on the physical Pico. Phase 4.3 remains the current accepted renderer and the baseline for further work.
+
+The next step is diagnostic instrumentation inside the existing `BMFont.text()` rendering path. The intended measurements are:
+- Glyph-cache lookup time.
+- Copy time from cached bitmap data into the reusable glyph buffer.
+- Same-format glyph composition time using the existing glyph and row FrameBuffers.
+- Completed-row transfer time to the SH1106 framebuffer.
+- Aggregate or sampled totals that avoid per-character serial logging overhead.
+
+The diagnostic change must not alter the rendering algorithm, FrameBuffer formats, clipping width, glyph data, character spacing, wrapping, pagination, or OLED driver. It must be compared on the physical Pico using repeatable page samples. No performance gain or hardware PASS may be claimed until the user reports the result.
+
+Phase 4.4 remains rejected and reverted; Phase 4.5 remains failed and reverted. Do not reintroduce either experiment. Preserve the Phase 4.3 implementation as the known-good baseline.
