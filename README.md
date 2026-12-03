@@ -373,16 +373,6 @@ This is a narrowly scoped allocation-reduction optimization. It does not batch m
 
 **Hardware status:** partially verified on Pico. The latest no-button run completed with `pages=858` and `index=858`; parser time was 11,989.8ms, average/max page parse was 13.97ms / 28.58ms, and wall time was 29,814.7ms. Compared with the previous 39,200.9ms run (during which the user operated the buttons), parser cumulative time decreased by about 22.2%, average page parse decreased by about 22.2%, and wall time decreased by about 24.0%. This is a useful observed comparison, but the earlier run included input pauses. The user has not yet confirmed a full pagination/layout regression check for the index-only mode. Keep this optimization pending full physical acceptance until punctuation boundaries, paragraph indentation, blank-line handling, available line-ending cases, and forward/backward navigation during and after indexing are checked.
 
-## 14. Relevant GitHub links
-
-
-
-- Repository: https://github.com/ankpsx/RP2040test
-- Main program: https://github.com/ankpsx/RP2040test/blob/main/main.py
-- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main/main.py
-- This README: https://github.com/ankpsx/RP2040test/blob/main/README.md
-
-
 ## 13.2. Phase 2 — resumable background index time slices (2026-12-04)
 
 The background index parser is now a resumable generator. It preserves the index-only page-boundary rules and yields at UTF-8 character boundaries, retaining its file position, current row width, paragraph-indent state, blank-line state, and punctuation rollback state between main-loop iterations.
@@ -395,3 +385,12 @@ The background index parser is now a resumable generator. It preserves the index
 - Diagnostic output now reports `slices`, configured `budget`, cumulative parser time, average/maximum parser time per page, and average/maximum slice duration. A slice can slightly exceed 4ms because one UTF-8 decode/parse operation is indivisible and because page-completion bookkeeping may occur in the same slice.
 
 **Hardware status:** code committed; pending Pico physical acceptance. Verify final page count and index entries (expected 858/858 for the reference TXT), page contents and page-number consistency, GP14/GP15 navigation during and after indexing, P1 boundary, Chinese punctuation, paragraph indentation, and blank-line behavior. Capture the final `[TIMING] background index complete` and `[TIMING] index breakdown` lines. In particular, confirm `max_slice` is materially lower than the previous 28.68ms whole-page step. Do not mark PASS until the physical test is confirmed.
+
+## 14. Relevant GitHub links
+
+
+
+- Repository: https://github.com/ankpsx/RP2040test
+- Main program: https://github.com/ankpsx/RP2040test/blob/main/main.py
+- Raw program: https://raw.githubusercontent.com/ankpsx/RP2040test/main/main.py
+- This README: https://github.com/ankpsx/RP2040test/blob/main/README.md
