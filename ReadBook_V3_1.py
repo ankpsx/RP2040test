@@ -2092,11 +2092,14 @@ def startup():
 
         clear_screen()
 
-        draw_text("TXT READER V3.1", 0, 0)
-
-        draw_text("NO TXT FILE", 0, 24)
-
-        draw_text("UPLOAD TXT", 0, 42)
+        if ui_language == "zh":
+            draw_body("TXT阅读器 V3.1", 0, 0)
+            draw_body("没有TXT文件", 0, 24)
+            draw_body("请上传TXT文件", 0, 42)
+        else:
+            draw_text("TXT READER V3.1", 0, 0)
+            draw_text("NO TXT FILE", 0, 24)
+            draw_text("UPLOAD TXT", 0, 42)
 
         oled.show()
 
