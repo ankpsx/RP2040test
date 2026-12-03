@@ -185,7 +185,10 @@ page_offsets = array("I", [0])
 page_index_complete = False
 index_scan_active = False
 index_scan_handle = None
+index_scan_parser = None
 index_scan_pos = 0
+INDEX_SCAN_BUDGET_US = 4000
+index_scan_page_parse_us = 0
 index_scan_total = 0
 index_scan_start_us = 0
 # 后台索引分阶段计时（微秒）；仅用于诊断，不参与分页决策
@@ -978,11 +981,100 @@ def count_book_pages():
 
     return max(1, total)
 
+def _iter_index_page_boundary(offset):
+    # 可暂停的索引专用分页解析器。
+    # 每处理一个 UTF-8 字符就 yield，让主循环按时间预算分段调度。
+    # 分页规则与 _read_page_uncached(build_rows=False) 保持一致。
+    f = index_scan_handle
+    eof = False
+
+    if offset > 0:
+        f.seek(offset - 1)
+        indent_next = f.read(1) in (b"\\n", b"\\r")
+    else:
+        indent_next = True
+
+    f.seek(offset)
+    read_pos = offset
+    row_count = 0
+
+    while row_count < PAGE_LINES:
+        line_nonblank = False
+        nonblank_before_last = False
+        indent_width = 24 if indent_next else 0
+        width = indent_width
+        indent_next = False
+        got_char = False
+        last_char_start = None
+        last_char_width = 0
+
+        while True:
+            ch, char_start, next_char_pos = read_utf8_char(f, read_pos)
+            read_pos = next_char_pos
+
+            if ch is None:
+                eof = True
+                yield (False, 0, 0)
+                break
+
+            if ch == "\\n":
+                indent_next = True
+                yield (False, 0, 0)
+                break
+
+            if ch == "\\r":
+                indent_next = True
+                pos = read_pos
+                nxt = f.read(1)
+                if nxt and nxt != b"\\n":
+                    f.seek(pos)
+                elif nxt:
+                    read_pos += 1
+                yield (False, 0, 0)
+                break
+
+            w = char_width(ch)
+            if width + w > SCREEN_WIDTH:
+                if ch in PUNCTUATION and last_char_start is not None:
+                    f.seek(last_char_start)
+                    read_pos = last_char_start
+                    line_nonblank = nonblank_before_last
+                    width -= last_char_width
+                else:
+                    f.seek(char_start)
+                    read_pos = char_start
+                yield (False, 0, 0)
+                break
+
+            nonblank_before_last = line_nonblank
+            if not line_nonblank and ch.strip():
+                line_nonblank = True
+
+            width += w
+            got_char = True
+            last_char_start = char_start
+            last_char_width = w
+            yield (False, 0, 0)
+
+        if eof and not got_char:
+            break
+
+        if line_nonblank:
+            row_count += 1
+
+        if eof:
+            break
+
+    yield (True, read_pos, read_pos < file_size)
+
+
 def close_page_index_scan():
     global index_scan_handle
     global index_scan_active
+    global index_scan_parser
 
     index_scan_active = False
+    index_scan_parser = None
     if index_scan_handle is not None:
         try:
             index_scan_handle.close()
@@ -992,14 +1084,14 @@ def close_page_index_scan():
 
 
 def start_page_index_scan(target_offset, target_page):
-    # 只初始化扫描任务，不在这里遍历整本书。
-    # 主循环每次处理一页，按键扫描始终优先。
+    # 初始化后台索引；实际解析由主循环按短时间片推进。
     global page_checkpoints
     global page_offsets
     global page_index_complete
     global total_pages
     global index_scan_active
     global index_scan_handle
+    global index_scan_parser
     global index_scan_pos
     global index_scan_total
     global index_scan_start_us
@@ -1012,6 +1104,7 @@ def start_page_index_scan(target_offset, target_page):
     global index_scan_target_offset
     global index_scan_target_page
     global index_scan_index_available
+    global index_scan_page_parse_us
 
     close_page_index_scan()
 
@@ -1035,12 +1128,16 @@ def start_page_index_scan(target_offset, target_page):
     index_scan_step_max_us = 0
     index_scan_parse_max_us = 0
     index_scan_step_count = 0
+    index_scan_page_parse_us = 0
+    index_scan_parser = None
 
     try:
         index_scan_handle = open(current_file, "rb")
         index_scan_start_us = time.ticks_us()
         index_scan_active = True
-        print("[INDEX] background page index started")
+        print("[INDEX] background page index started (slice=%dms)" % (
+            INDEX_SCAN_BUDGET_US / 1000
+        ))
     except Exception as e:
         index_scan_handle = None
         index_scan_active = False
@@ -1048,13 +1145,14 @@ def start_page_index_scan(target_offset, target_page):
 
 
 def step_page_index_scan():
-    # 每次只解析一页，避免启动时连续扫描数百页阻塞用户操作。
-    # 分阶段计时只观察耗时，不改变扫描顺序、分页结果或主循环调度。
+    # 每次主循环最多执行约 INDEX_SCAN_BUDGET_US 的解析工作。
+    # 解析器在字符边界暂停；下一轮从保存的生成器状态继续。
     global page_offsets
     global page_index_complete
     global total_pages
     global index_scan_active
     global index_scan_handle
+    global index_scan_parser
     global index_scan_pos
     global index_scan_total
     global index_scan_target_offset
@@ -1066,81 +1164,96 @@ def step_page_index_scan():
     global index_scan_step_max_us
     global index_scan_parse_max_us
     global index_scan_step_count
+    global index_scan_page_parse_us
 
     if not index_scan_active or index_scan_handle is None:
         return
 
     step_start_us = time.ticks_us()
-    parse_us = 0
-    write_us = 0
+    slice_start_us = step_start_us
     pos = index_scan_pos
+    page_done = False
+    next_pos = pos
+    more = False
 
     try:
-        parse_start_us = time.ticks_us()
-        # The index needs only the exact next-page byte offset, not display text.
-        rows, next_pos, more = _read_page_uncached(
-            pos, index_scan_handle, build_rows=False
-        )
-        parse_us = time.ticks_diff(time.ticks_us(), parse_start_us)
-        index_scan_parse_us += parse_us
-        if parse_us > index_scan_parse_max_us:
-            index_scan_parse_max_us = parse_us
+        if index_scan_parser is None:
+            index_scan_parser = _iter_index_page_boundary(pos)
+            index_scan_page_parse_us = 0
 
-        if next_pos <= pos:
-            raise ValueError("Page index scan made no progress")
+        # 每次至少推进一个字符；之后在预算到期时返回主循环。
+        while True:
+            parse_start_us = time.ticks_us()
+            result = next(index_scan_parser)
+            char_work_us = time.ticks_diff(time.ticks_us(), parse_start_us)
+            index_scan_parse_us += char_work_us
+            index_scan_page_parse_us += char_work_us
 
-        index_scan_total += 1
+            if result[0]:
+                page_done = True
+                next_pos = result[1]
+                more = result[2]
+                break
 
-        # 如果打开位置不是页首（例如章节跳转），扫描到它所在的物理页后
-        # 自动校正页码；若用户已经翻离该位置，则不覆盖当前页码。
-        if (
-            pos <= index_scan_target_offset < next_pos
-            and page_offset == index_scan_target_offset
-            and page_number != index_scan_total
-        ):
-            page_number = index_scan_total
-            if screen_mode == "reader":
-                show_page()
+            if time.ticks_diff(time.ticks_us(), slice_start_us) >= INDEX_SCAN_BUDGET_US:
+                break
 
-        if more:
-            write_start_us = time.ticks_us()
-            if index_scan_index_available:
-                try:
-                    page_offsets.append(next_pos)
-                except MemoryError:
-                    page_offsets = None
-                    index_scan_index_available = False
+        if page_done:
+            if index_scan_page_parse_us > index_scan_parse_max_us:
+                index_scan_parse_max_us = index_scan_page_parse_us
+            index_scan_parser = None
 
-            if index_scan_total % PAGE_CHECKPOINT_INTERVAL == 0:
-                try:
-                    page_checkpoints.append(next_pos)
-                except MemoryError:
-                    pass
-            write_us = time.ticks_diff(time.ticks_us(), write_start_us)
-            index_scan_write_us += write_us
+            if next_pos <= pos:
+                raise ValueError("Page index scan made no progress")
 
-            index_scan_pos = next_pos
-            step_us = time.ticks_diff(time.ticks_us(), step_start_us)
-            index_scan_work_us += step_us
-            index_scan_step_count += 1
-            if step_us > index_scan_step_max_us:
-                index_scan_step_max_us = step_us
-            return
+            index_scan_total += 1
 
-        # 最后一页处理完成：总页数和索引现在才算准确。
-        total_pages = max(1, index_scan_total)
-        page_index_complete = True
+            # 如果打开位置不是页首（例如章节跳转），扫描到它所在的物理页后
+            # 自动校正页码；若用户已经翻离该位置，则不覆盖当前页码。
+            if (
+                pos <= index_scan_target_offset < next_pos
+                and page_offset == index_scan_target_offset
+                and page_number != index_scan_total
+            ):
+                page_number = index_scan_total
+                if screen_mode == "reader":
+                    show_page()
+
+            if more:
+                write_start_us = time.ticks_us()
+                if index_scan_index_available:
+                    try:
+                        page_offsets.append(next_pos)
+                    except MemoryError:
+                        page_offsets = None
+                        index_scan_index_available = False
+
+                if index_scan_total % PAGE_CHECKPOINT_INTERVAL == 0:
+                    try:
+                        page_checkpoints.append(next_pos)
+                    except MemoryError:
+                        pass
+                index_scan_write_us += time.ticks_diff(time.ticks_us(), write_start_us)
+                index_scan_pos = next_pos
+            else:
+                # 最后一页处理完成：总页数和索引现在才算准确。
+                total_pages = max(1, index_scan_total)
+                page_index_complete = True
+
         step_us = time.ticks_diff(time.ticks_us(), step_start_us)
         index_scan_work_us += step_us
         index_scan_step_count += 1
         if step_us > index_scan_step_max_us:
             index_scan_step_max_us = step_us
 
+        if not page_done or more:
+            return
+
         elapsed_us = time.ticks_diff(time.ticks_us(), index_scan_start_us)
         index_entries = len(page_offsets) if page_offsets is not None else 0
         wait_us = max(0, elapsed_us - index_scan_work_us)
         other_us = max(0, index_scan_work_us - index_scan_parse_us - index_scan_write_us)
-        avg_parse_us = index_scan_parse_us // max(1, index_scan_step_count)
+        avg_parse_us = index_scan_parse_us // max(1, index_scan_total)
         avg_step_us = index_scan_work_us // max(1, index_scan_step_count)
         close_page_index_scan()
 
@@ -1150,8 +1263,9 @@ def step_page_index_scan():
             file_size,
             index_entries
         ))
-        print("[TIMING] index breakdown: calls=%d parse=%.1fms avg_parse=%.2fms max_parse=%.2fms write=%.1fms other=%.1fms active=%.1fms wait=%.1fms avg_step=%.2fms max_step=%.2fms" % (
+        print("[TIMING] index breakdown: slices=%d budget=%.1fms parse=%.1fms avg_page_parse=%.2fms max_page_parse=%.2fms write=%.1fms other=%.1fms active=%.1fms wait=%.1fms avg_slice=%.2fms max_slice=%.2fms" % (
             index_scan_step_count,
+            INDEX_SCAN_BUDGET_US / 1000,
             index_scan_parse_us / 1000,
             avg_parse_us / 1000,
             index_scan_parse_max_us / 1000,
@@ -1168,7 +1282,6 @@ def step_page_index_scan():
             show_page()
 
     except Exception as e:
-        # 记录异常发生前本轮已消耗的时间，方便诊断极端页或内存问题。
         step_us = time.ticks_diff(time.ticks_us(), step_start_us)
         index_scan_work_us += step_us
         index_scan_step_count += 1
@@ -1178,110 +1291,6 @@ def step_page_index_scan():
         close_page_index_scan()
         page_index_complete = False
         total_pages = 0
-        if screen_mode == "reader" and current_file:
-            show_page()
-
-
-def find_page_index(target_offset):
-    # 二分查找页面偏移，返回最接近且不大于目标偏移的页索引。
-    if page_offsets is None or not page_offsets:
-        return 0
-
-    low = 0
-    high = len(page_offsets) - 1
-
-    while low <= high:
-        middle = (low + high) // 2
-        value = page_offsets[middle]
-
-        if value == target_offset:
-            return middle
-        if value < target_offset:
-            low = middle + 1
-        else:
-            high = middle - 1
-
-    return max(0, high)
-
-
-def open_book(name, offset=0, page=1):
-
-    global current_file
-    global file_size
-    global total_pages
-    global page_offset
-    global next_offset
-    global page_number
-    global page_history
-    global page_cache
-    global chapters
-    global history_index
-    global has_more
-    global screen_mode
-    global dirty
-    global last_auto_time
-
-    global pages_since_save
-
-    if name != current_file:
-        clear_page_cache()
-        chapters = []
-
-    open_book_start_us = time.ticks_us()
-    stat_start_us = time.ticks_us()
-    size = file_size_of(name)
-    stat_us = time.ticks_diff(time.ticks_us(), stat_start_us)
-
-    if size <= 0:
-
-        show_message("EMPTY OR MISSING")
-        return False
-
-    current_file = name
-
-    file_size = size
-    clear_page_cache()
-
-    restore_start_us = time.ticks_us()
-    if offset < 0 or offset >= size:
-        offset = 0
-
-    page_offset = offset
-
-    next_offset = offset
-
-    page_number = max(1, int(page))
-    pages_since_save = 0
-
-    page_history = [offset]
-
-    history_index = 0
-
-    has_more = True
-
-    start_page_index_scan(offset, page_number)
-
-    screen_mode = "reader"
-
-    dirty = True
-
-    last_auto_time = time.ticks_ms()
-
-    render_start_us = time.ticks_us()
-    show_page()
-    render_us = time.ticks_diff(time.ticks_us(), render_start_us)
-
-    update_reading_history()
-
-    print("[TIMING] open_book: stat=%.1fms restore_and_scan_start=%.1fms first_page=%.1fms total=%.1fms" % (
-        stat_us / 1000,
-        time.ticks_diff(render_start_us, restore_start_us) / 1000,
-        render_us / 1000,
-        time.ticks_diff(time.ticks_us(), open_book_start_us) / 1000
-    ))
-
-    return True
-
 
 # ============================================================
 # 16. 下一页
