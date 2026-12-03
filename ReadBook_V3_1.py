@@ -454,9 +454,13 @@ def save_state():
 
     try:
 
+        # 统一使用 json.dumps 生成完整文本，避免 json.dump 与 json.dumps
+        # 在不同 MicroPython 版本中的序列化差异造成 CRC 不一致
+        state_text = json.dumps(data)
+
         # 先写临时文件
         with open(STATE_TMP, "w") as f:
-            json.dump(data, f)
+            f.write(state_text)
 
         # 验证临时文件可以重新读取
         with open(STATE_TMP, "r") as f:
