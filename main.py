@@ -182,6 +182,15 @@ history_index = 0
 PAGE_CHECKPOINT_INTERVAL = 32
 page_checkpoints = [0]
 page_offsets = array("I", [0])
+page_index_complete = False
+index_scan_active = False
+index_scan_handle = None
+index_scan_pos = 0
+index_scan_total = 0
+index_scan_start_us = 0
+index_scan_target_offset = 0
+index_scan_target_page = 1
+index_scan_index_available = True
 
 bookmarks = []
 reading_history = []
@@ -274,6 +283,7 @@ PAGE_FONT = {
     "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
     "9": ("01110", "10001", "10001", "01111", "00001", "00001", "01110"),
     "/": ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
+    "?": ("01110", "10001", "00001", "00010", "00100", "00000", "00100"),
 }
 
 
@@ -824,7 +834,10 @@ def show_page():
             )
 
     # 页码 / 总页数放在右下角，不再绘制底部进度条
-    page_label = "P%d/%d" % (page_number, total_pages)
+    if page_index_complete:
+        page_label = "P%d/%d" % (page_number, total_pages)
+    else:
+        page_label = "P%d/?" % page_number
     draw_page_label(page_label)
 
     oled.show()
@@ -940,6 +953,141 @@ def count_book_pages():
 
     return max(1, total)
 
+def close_page_index_scan():
+    global index_scan_handle
+    global index_scan_active
+
+    index_scan_active = False
+    if index_scan_handle is not None:
+        try:
+            index_scan_handle.close()
+        except:
+            pass
+        index_scan_handle = None
+
+
+def start_page_index_scan(target_offset, target_page):
+    # 只初始化扫描任务，不在这里遍历整本书。
+    # 主循环每次处理一页，按键扫描始终优先。
+    global page_checkpoints
+    global page_offsets
+    global page_index_complete
+    global total_pages
+    global index_scan_active
+    global index_scan_handle
+    global index_scan_pos
+    global index_scan_total
+    global index_scan_start_us
+    global index_scan_target_offset
+    global index_scan_target_page
+    global index_scan_index_available
+
+    close_page_index_scan()
+
+    page_checkpoints = [0]
+    try:
+        page_offsets = array("I", [0])
+        index_scan_index_available = True
+    except MemoryError:
+        page_offsets = None
+        index_scan_index_available = False
+
+    page_index_complete = False
+    total_pages = 0
+    index_scan_pos = 0
+    index_scan_total = 0
+    index_scan_target_offset = target_offset
+    index_scan_target_page = target_page
+
+    try:
+        index_scan_handle = open(current_file, "rb")
+        index_scan_start_us = time.ticks_us()
+        index_scan_active = True
+        print("[INDEX] background page index started")
+    except Exception as e:
+        index_scan_handle = None
+        index_scan_active = False
+        print("Page index open error:", e)
+
+
+def step_page_index_scan():
+    # 每次只解析一页，避免启动时连续扫描数百页阻塞用户操作。
+    global page_offsets
+    global page_index_complete
+    global total_pages
+    global index_scan_active
+    global index_scan_handle
+    global index_scan_pos
+    global index_scan_total
+    global index_scan_target_offset
+    global index_scan_index_available
+    global page_number
+
+    if not index_scan_active or index_scan_handle is None:
+        return
+
+    pos = index_scan_pos
+
+    try:
+        rows, next_pos, more = _read_page_uncached(pos, index_scan_handle)
+
+        if next_pos <= pos:
+            raise ValueError("Page index scan made no progress")
+
+        index_scan_total += 1
+
+        # 如果打开位置不是页首（例如章节跳转），扫描到它所在的物理页后
+        # 自动校正页码；若用户已经翻离该位置，则不覆盖当前页码。
+        if (
+            pos <= index_scan_target_offset < next_pos
+            and page_offset == index_scan_target_offset
+        ):
+            page_number = index_scan_total
+
+        if more:
+            if index_scan_index_available:
+                try:
+                    page_offsets.append(next_pos)
+                except MemoryError:
+                    page_offsets = None
+                    index_scan_index_available = False
+
+            if index_scan_total % PAGE_CHECKPOINT_INTERVAL == 0:
+                try:
+                    page_checkpoints.append(next_pos)
+                except MemoryError:
+                    pass
+
+            index_scan_pos = next_pos
+            return
+
+        # 最后一页处理完成：总页数和索引现在才算准确。
+        total_pages = max(1, index_scan_total)
+        page_index_complete = True
+        elapsed_us = time.ticks_diff(time.ticks_us(), index_scan_start_us)
+        index_entries = len(page_offsets) if page_offsets is not None else 0
+        close_page_index_scan()
+
+        print("[TIMING] background index complete: %.1fms pages=%d bytes=%d index=%d" % (
+            elapsed_us / 1000,
+            total_pages,
+            file_size,
+            index_entries
+        ))
+
+        # 阅读界面正在显示时，刷新右下角从未知总页数到准确总页数。
+        if screen_mode == "reader" and current_file:
+            show_page()
+
+    except Exception as e:
+        print("Page index scan error:", e)
+        close_page_index_scan()
+        page_index_complete = False
+        total_pages = 0
+        if screen_mode == "reader" and current_file:
+            show_page()
+
+
 def find_page_index(target_offset):
     # 二分查找页面偏移，返回最接近且不大于目标偏移的页索引。
     if page_offsets is None or not page_offsets:
@@ -998,9 +1146,6 @@ def open_book(name, offset=0, page=1):
     current_file = name
 
     file_size = size
-    count_start_us = time.ticks_us()
-    total_pages = count_book_pages()
-    count_us = time.ticks_diff(time.ticks_us(), count_start_us)
     clear_page_cache()
 
     restore_start_us = time.ticks_us()
@@ -1011,10 +1156,7 @@ def open_book(name, offset=0, page=1):
 
     next_offset = offset
 
-    if page_offsets is not None:
-        page_number = find_page_index(offset) + 1
-    else:
-        page_number = max(1, int(page))
+    page_number = max(1, int(page))
     pages_since_save = 0
 
     page_history = [offset]
@@ -1022,6 +1164,8 @@ def open_book(name, offset=0, page=1):
     history_index = 0
 
     has_more = True
+
+    start_page_index_scan(offset, page_number)
 
     screen_mode = "reader"
 
@@ -1035,9 +1179,8 @@ def open_book(name, offset=0, page=1):
 
     update_reading_history()
 
-    print("[TIMING] open_book: stat=%.1fms count=%.1fms restore=%.1fms first_page=%.1fms total=%.1fms" % (
+    print("[TIMING] open_book: stat=%.1fms restore_and_scan_start=%.1fms first_page=%.1fms total=%.1fms" % (
         stat_us / 1000,
-        count_us / 1000,
         time.ticks_diff(render_start_us, restore_start_us) / 1000,
         render_us / 1000,
         time.ticks_diff(time.ticks_us(), open_book_start_us) / 1000
@@ -1156,8 +1299,8 @@ def prev_page():
         show_page()
         return
 
-    if page_offsets is not None:
-        # 正常路径：通过紧凑页偏移索引二分定位，完全跳过向前扫描。
+    if page_index_complete and page_offsets is not None:
+        # 完整索引建立后，通过紧凑页偏移索引二分定位。
         current_index = find_page_index(page_offset)
         if current_index <= 0:
             page_number = 1
@@ -2531,8 +2674,15 @@ while True:
 
     now = time.ticks_ms()
 
-    # 按键
+    # 按键优先；用户按住任一键时暂停后台索引，避免影响操作响应。
     scan_buttons()
+
+    if (
+        index_scan_active
+        and btn_prev.value() == 1
+        and btn_next.value() == 1
+    ):
+        step_page_index_scan()
 
     # 自动翻页
     if (
