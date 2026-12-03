@@ -681,12 +681,14 @@ def _read_page_uncached(offset, file_handle=None):
                 if ch == "\r":
                     indent_next = True
 
-                    pos = f.tell()
+                    pos = read_pos
 
                     nxt = f.read(1)
 
                     if nxt and nxt != b"\n":
                         f.seek(pos)
+                    elif nxt:
+                        read_pos += 1
 
                     break
 
