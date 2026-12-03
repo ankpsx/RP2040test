@@ -76,6 +76,15 @@ The main menu contains:
 11. Chapter list
 12. Language
 13. Save and exit
+14. Automatic deep sleep timeout
+
+- Automatic sleep timeout options: Off, 1, 3, 5, 10, 15, or 30 minutes.
+- Default is 5 minutes. The setting is persisted in the A/B state files; older state files without this field default to 5 minutes.
+- Any physical button transition on GP14 or GP15 resets the inactivity timer. Automatic page turns do not reset it.
+- When the timeout expires, the reader saves its state, sends the SH1106 display-off command, and enters RP2040 dormant mode.
+- GP14 or GP15 falling-edge activity wakes the RP2040. The program resumes after `machine.lightsleep()` without a full reboot, waits for the wake button to be released, re-enables the OLED, and redraws the current screen.
+- Wake-up requires the existing buttons to remain wired from GPIO to GND with internal pull-ups. The dormant wake interrupt is configured through RP2040 IO_BANK0 `DORMANT_WAKE_INTE1` register bits for GP14/GP15.
+- This is MCU dormant sleep plus OLED display-off, not a physical power disconnect. Board regulator, USB interface, and other attached hardware may still draw current.
 
 - File picker browses discovered TXT files.
 - Bookmark storage limit: 3 entries. A bookmark stores filename, byte offset, and page number.
@@ -115,6 +124,7 @@ Persisted values include:
 - Auto page-turn setting and speed.
 - Night mode.
 - UI language.
+- Automatic sleep timeout selection index (`sleep`; defaults to 5 minutes for older state files).
 
 Save behavior:
 
@@ -153,6 +163,8 @@ Save behavior:
 | `SAVE_EVERY_PAGES` | 5 | Save after this many page changes |
 | `COMBO_LONG_MS` | 900 ms | Two-button long-press threshold |
 | `DEBOUNCE_MS` | 35 ms | Button debounce interval |
+| `SLEEP_OPTIONS` | `[0, 1, 3, 5, 10, 15, 30]` minutes | Automatic dormant-sleep timeout choices |
+| `DEFAULT_SLEEP_INDEX` | 3 | Default timeout is 5 minutes |
 | `REPEAT_DELAY` | 450 ms | Single-button repeat start delay |
 | `REPEAT_INTERVAL` | 180 ms | Single-button repeat interval |
 
@@ -190,6 +202,8 @@ These items must not be described as verified until tested on the actual Pico:
 8. Page counting scans the whole book and can be slow for large files.
 9. The font fallback path uses the OLED's built-in text drawing and cannot correctly render Chinese.
 10. The current page cache and free-RAM thresholds are approximate; very large books and long sessions require real-device testing.
+11. Automatic dormant sleep and GPIO wake on GP14/GP15 have been committed but still require physical Pico validation. Confirm both buttons wake reliably, the OLED resumes, the current page is preserved, and the board does not immediately re-enter sleep.
+12. Measure actual battery current during dormant sleep; OLED display-off does not disconnect OLED VCC or the Pico board regulator.
 
 ## 9. Development and update rules for AI assistants
 
