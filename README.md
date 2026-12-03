@@ -220,7 +220,7 @@ The main source is organized approximately as follows:
 
 ## 8. Known limitations
 
-- A first-time full-book index still takes time on large TXT files. The persistent page-offset cache has passed physical verification for first-build save and second-open reuse; changed-book invalidation and interrupted-write recovery remain unverified.
+- A first-time full-book index still takes time on large TXT files. The persistent page-offset cache has passed physical verification for first-build save, second-open reuse, and invalidation when the TXT file size changes. Same-name/same-size content replacement and interrupted-write recovery remain unverified.
 - The total page count is temporarily shown as unknown while background indexing is in progress.
 - LF, CRLF, and CR line-ending combinations have not all been independently verified.
 - The current payload-based CRC state format and A/B state-file recovery should continue to be monitored; do not delete `reader_a.json` or `reader_b.json`.
@@ -246,7 +246,8 @@ Only final outcomes are retained here; detailed button-by-button procedures, his
 | Thonny USB CDC/REPL recovery after Ctrl+C | PASS |
 | Background indexing: immediate display, navigation during indexing, final page count and full-index navigation | PASS |
 | Persistent page-offset cache (first build and second-open reuse) | PASS — first build saved 858 offsets; second open loaded cache without starting background scan |
-| Persistent cache invalidation (changed TXT / stale cache) and interrupted-write recovery | Not yet verified |
+| Persistent cache invalidation after TXT size changes | PASS — edited test book rebuilt from 858 to 857 pages |
+| Same-name/same-size content replacement, malformed-cache rebuild, interrupted-write recovery | Not yet verified |
 | Different line-ending formats (LF/CRLF/CR) | Not fully tested |
 | Switching books while an earlier background index is still running | Not yet verified |
 | Full-index allocation failure / sparse-index fallback | Not yet verified |
@@ -317,9 +318,9 @@ Reduce background index completion time while preserving immediate page display,
    - Button scanning must retain priority. Do not process multiple whole pages in one blocking batch merely to make the index finish sooner.
    - Measure worst-case loop blocking and actual button responsiveness on the Pico.
 
-3. **Persistent page-offset index cache — first-build save and second-open reuse PASS; edge-case verification pending.**
+3. **Persistent page-offset index cache — first-build save, second-open reuse, and changed-size invalidation PASS; edge-case verification pending.**
    - Save a completed full index to a separate binary cache and reuse it on later opens when valid. First-build save and second-open reuse are physically verified.
-   - Validate filename, file size, filesystem modification time where available, cache format version, offset ordering, and CRC32. Changed-file invalidation and corrupted/interrupted cache recovery remain to be tested.
+   - Validate filename, file size, filesystem modification time where available, cache format version, offset ordering, and CRC32. Size-change invalidation is physically verified; same-size content replacement and corrupted/interrupted cache recovery remain to be tested.
    - Invalid or missing caches fall back to the unchanged background parser; sparse-only fallback indexes are not saved.
    - Keep cache files separate from `reader_a.json` and `reader_b.json`; write through a temporary file and rename after completion.
 
@@ -447,7 +448,7 @@ The current `main.py` adds a disk cache without replacing or rewriting the accep
 - Cache files are independent of `reader_a.json`, `reader_b.json`, and `reader_tmp.json`. No reading progress, bookmarks, history, or settings are stored in the index cache.
 - Full indexes only are persisted. If RAM allocation falls back to sparse checkpoints, no incomplete cache is written.
 
-**PASS — first-build cache save and second-open cache reuse confirmed on the physical Pico.** The initial build's unsupported MicroPython `array.tobytes()` / `frombytes()` methods were replaced with explicit little-endian 32-bit `struct.pack` / `struct.unpack_from` operations. The first corrected run reported a normal cache miss, completed the unchanged background index at 858 pages / 858 entries, and saved `pages=858 bytes=91644`. On the next soft reboot and open of the same TXT, the device reported `persistent cache hit: pages=858 bytes=91644`; no background-index-start message appeared. The cache-hit open reported `open_book` total 274.0ms and `restore_and_scan_start` 45.9ms. This verifies persistence across reboot and successful reuse without rescanning. **Still pending:** changed-book invalidation (including same-name/same-size content replacement), malformed/CRC-invalid cache rebuild, interrupted-write recovery, and physical navigation/page-content regression checks after a cache hit. Do not mark these edge cases PASS until tested.
+**PASS — first-build cache save and second-open cache reuse confirmed on the physical Pico.** The initial build's unsupported MicroPython `array.tobytes()` / `frombytes()` methods were replaced with explicit little-endian 32-bit `struct.pack` / `struct.unpack_from` operations. The first corrected run reported a normal cache miss, completed the unchanged background index at 858 pages / 858 entries, and saved `pages=858 bytes=91644`. On the next soft reboot and open of the same TXT, the device reported `persistent cache hit: pages=858 bytes=91644`; no background-index-start message appeared. The cache-hit open reported `open_book` total 274.0ms and `restore_and_scan_start` 45.9ms. This verifies persistence across reboot and successful reuse without rescanning. **Additional hardware result — changed file size invalidation PASS.** The user edited a small part of the same TXT, changing its size from 91,644 bytes to 91,552 bytes. On the next open the reader started the background index instead of reporting a cache hit, completed at 857 pages / 857 entries, and saved a new cache for 91,552 bytes. This confirms that a size-changed book does not reuse the old cache. The run took 118,106.1ms; it reported 4,862 slices, average slice 3.99ms, and maximum slice 191.34ms. The unusually long maximum slice is an outlier well above the 4ms target and should be investigated separately; it does not change the successful completion/save result. **Still pending:** same-name/same-size content replacement, malformed/CRC-invalid cache rebuild, interrupted-write recovery, and physical navigation/page-content regression checks after a cache hit. Do not mark these edge cases PASS until tested.
 
 ## 14. Relevant GitHub links
 
